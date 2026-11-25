@@ -1,0 +1,26 @@
+# CI for the public repository github.com/postilon/postilon-go, which is this folder.
+# (In Postilon's monorepo this file is not at the root, so GitHub ignores it there.)
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # The minimum version in go.mod, and the latest release.
+        go: ["1.22", "stable"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go }}
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+        if: matrix.go == 'stable'
+      - run: go vet ./...
+      - run: go test -race ./...
