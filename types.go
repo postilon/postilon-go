@@ -471,7 +471,8 @@ type Webhook struct {
 	URL         string `json:"url"`
 	Description string `json:"description"`
 	// SigningSecret (whsec_…) is the key for VerifyWebhookSignature.
-	SigningSecret    string    `json:"signing_secret"`
+	SigningSecret string `json:"signing_secret"`
+	// SubscribedEvents lists event types, or "*" for every type, including those added later.
 	SubscribedEvents []string  `json:"subscribed_events"`
 	IsActive         bool      `json:"is_active"`
 	CreatedAt        time.Time `json:"created_at"`
@@ -482,7 +483,8 @@ type CreateWebhookParams struct {
 	// URL must use HTTPS and be reachable from the internet.
 	URL         string `json:"url"`
 	Description string `json:"description,omitempty"`
-	// SubscribedEvents, such as email.bounced; leave empty to receive every event.
+	// SubscribedEvents, such as email.bounced or inbox.email.received; leave empty to receive
+	// every type there is now, or list "*" to also receive those added later.
 	SubscribedEvents []string `json:"subscribed_events,omitempty"`
 }
 
@@ -523,7 +525,8 @@ type ListWebhookDeliveriesParams struct {
 
 // WebhookEvent is the JSON body Postilon posts to a webhook endpoint. Decode Data by Type:
 // EmailEventData for email.sent, email.delivered and the other email events,
-// InboundEventData for email.received, and TestEventData for webhook.test.
+// InboundEventData for email.received, InboxEventData for the inbox.* events, and
+// TestEventData for webhook.test.
 type WebhookEvent struct {
 	ID          string          `json:"id"`
 	Type        string          `json:"type"`
@@ -573,6 +576,52 @@ type InboundAuth struct {
 	SPF   string `json:"spf"`
 	DKIM  string `json:"dkim"`
 	DMARC string `json:"dmarc"`
+}
+
+// InboxEventData is the Data of an inbox event: inbox.created, inbox.updated, inbox.deleted,
+// inbox.thread.created, inbox.email.received, inbox.email.sent, inbox.thread.folder.updated,
+// inbox.thread.read.updated or inbox.thread.labels.updated. Each has Source and InboxID; the
+// other fields are set by the events they concern.
+type InboxEventData struct {
+	// Source is api, dashboard, or system for mail received and sent.
+	Source  string `json:"source"`
+	InboxID string `json:"inbox_id"`
+	// Inbox is set by inbox.created and inbox.updated.
+	Inbox *Inbox `json:"inbox,omitempty"`
+	// ThreadID and Thread, the thread as Inboxes.GetThread returns it right after the change, are
+	// set by the thread and message events.
+	ThreadID string       `json:"thread_id,omitempty"`
+	Thread   *InboxThread `json:"thread,omitempty"`
+	// EmailID and Email are set by inbox.thread.created, inbox.email.received and inbox.email.sent.
+	EmailID string           `json:"email_id,omitempty"`
+	Email   *InboxEventEmail `json:"email,omitempty"`
+	// From and To are the folders of inbox.thread.folder.updated.
+	From string `json:"from,omitempty"`
+	To   string `json:"to,omitempty"`
+	// Read is set by inbox.thread.read.updated.
+	Read *bool `json:"read,omitempty"`
+	// Added and Removed are the labels of inbox.thread.labels.updated.
+	Added   []InboxLabel `json:"added,omitempty"`
+	Removed []InboxLabel `json:"removed,omitempty"`
+}
+
+// InboxEventEmail is a thread's message as an inbox event carries it, without its HTML and text:
+// read them with Inboxes.GetThreadEmail.
+type InboxEventEmail struct {
+	ID string `json:"id"`
+	// Direction is inbound or outbound.
+	Direction string   `json:"direction"`
+	From      string   `json:"from"`
+	To        []string `json:"to"`
+	Cc        []string `json:"cc"`
+	Bcc       []string `json:"bcc"`
+	ReplyTo   []string `json:"reply_to"`
+	Subject   string   `json:"subject"`
+	// MessageID is empty for a sent email until Amazon SES has accepted it.
+	MessageID   string            `json:"message_id"`
+	Attachments []InboxAttachment `json:"attachments"`
+	Read        bool              `json:"read"`
+	ReceivedAt  time.Time         `json:"received_at"`
 }
 
 // TestEventData is the Data of webhook.test, sent by Webhooks.Test.
@@ -1080,8 +1129,9 @@ type AutomationTrigger struct {
 	Property  string `json:"property,omitempty"`
 }
 
-// AutomationStep is one step of an automation: Type send_email, delay or condition, with its
-// Config as JSON, such as {"duration": "3 days"} for a delay.
+// AutomationStep is one step of an automation: Type send_email, delay, condition,
+// add_to_segment or contact_update, with its Config as JSON, such as {"duration": "3 days"} for a
+// delay. AddToSegmentStepConfig and ContactUpdateStepConfig marshal into the last two.
 type AutomationStep struct {
 	Key    string          `json:"key"`
 	Type   string          `json:"type"`
@@ -1096,6 +1146,23 @@ type AutomationStep struct {
 type AutomationStepBranches struct {
 	ConditionMet    []AutomationStep `json:"condition_met"`
 	ConditionNotMet []AutomationStep `json:"condition_not_met"`
+}
+
+// AddToSegmentStepConfig is the Config of an add_to_segment step: the contact joins the segment,
+// and nothing happens when it is in it already.
+type AddToSegmentStepConfig struct {
+	SegmentID string `json:"segment_id"`
+}
+
+// ContactUpdateStepConfig is the Config of a contact_update step: the fields that are set change
+// the contact as Contacts.Update does, at least one to activate. Each property must be defined,
+// with a value of its type.
+type ContactUpdateStepConfig struct {
+	FirstName    *string `json:"first_name,omitempty"`
+	LastName     *string `json:"last_name,omitempty"`
+	Unsubscribed *bool   `json:"unsubscribed,omitempty"`
+	// Properties are merged into the contact's; a nil value removes one.
+	Properties map[string]any `json:"properties,omitempty"`
 }
 
 // Automation sends marketing email when its trigger fires for a contact.
@@ -1176,13 +1243,28 @@ type AutomationRunStep struct {
 	Type string `json:"type"`
 	// Status is completed, skipped, waiting or failed.
 	Status string `json:"status"`
+	// Reason is such as contact_deleted, already_in_segment, no_change, segment_not_found,
+	// property_not_found or property_type_mismatch.
 	Reason string `json:"reason,omitempty"`
 	// Branch is the branch a condition with branches took: condition_met or condition_not_met.
 	Branch string `json:"branch,omitempty"`
 	// EmailID is the email a send_email step sent.
-	EmailID     string     `json:"email_id,omitempty"`
-	StartedAt   time.Time  `json:"started_at"`
-	CompletedAt *time.Time `json:"completed_at"`
+	EmailID string `json:"email_id,omitempty"`
+	// SegmentID is the segment an add_to_segment step added the contact to.
+	SegmentID string `json:"segment_id,omitempty"`
+	// Changes is what a contact_update step changed.
+	Changes     *ContactChanges `json:"changes,omitempty"`
+	StartedAt   time.Time       `json:"started_at"`
+	CompletedAt *time.Time      `json:"completed_at"`
+}
+
+// ContactChanges is what a contact_update step changed: the new values of the fields that did.
+type ContactChanges struct {
+	FirstName    *string `json:"first_name,omitempty"`
+	LastName     *string `json:"last_name,omitempty"`
+	Unsubscribed *bool   `json:"unsubscribed,omitempty"`
+	// Properties holds the properties that changed; a removed one is nil.
+	Properties map[string]any `json:"properties,omitempty"`
 }
 
 // TestAutomationStepParams is the body of POST /v1/automations/{id}/steps/{step_key}/test.

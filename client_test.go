@@ -204,7 +204,7 @@ func TestSendEmail(t *testing.T) {
 		"Content-Type":    "application/json",
 		"Accept":          "application/json",
 		"Idempotency-Key": "receipt-order-123",
-		"User-Agent":      "postilon-go/1.3.0",
+		"User-Agent":      "postilon-go/1.4.0",
 	} {
 		if got := c.Header.Get(name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
@@ -651,7 +651,7 @@ func TestRoutes(t *testing.T) {
 			if c.Method != r.method || c.RequestURI != r.uri {
 				t.Errorf("request = %s %s, want %s %s", c.Method, c.RequestURI, r.method, r.uri)
 			}
-			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.3.0" {
+			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.4.0" {
 				t.Errorf("headers = %v", c.Header)
 			}
 			if _, ok := c.Header["Idempotency-Key"]; ok {
@@ -881,6 +881,64 @@ func TestWebhookEventData(t *testing.T) {
 	if emailData.EmailID != "msg_1" || emailData.Metadata["reason"] != "suppressed" || emailData.Status != "bounced" || emailData.Stream != "receipts" {
 		t.Errorf("data = %+v", emailData)
 	}
+
+	threadJSON := `{"object":"inbox_thread","id":"thr_1","inbox_id":"ibx_1","subject":"Question about my invoice","folder":"inbox","labels":[],"read":false,"from":"Jane Doe <jane@example.com>","to":["support@reply.acme.com"],"email_count":1,"unread_count":1,"has_attachment":true,"snippet":"Hi","received_at":"2026-12-20T09:14:02Z","created_at":"2026-12-20T09:14:02Z"}`
+	for _, tc := range []struct {
+		body  string
+		check func(d InboxEventData) bool
+	}{
+		{`{"id":"evt_3","type":"inbox.email.received","created_at":"2026-12-20T09:14:02Z","workspace_id":"ws_1","data":{"source":"system","inbox_id":"ibx_1","thread_id":"thr_1","email_id":"inb_5","thread":` + threadJSON + `,"email":{"id":"inb_5","direction":"inbound","from":"Jane Doe <jane@example.com>","to":["support@reply.acme.com"],"cc":[],"bcc":[],"reply_to":[],"subject":"Question about my invoice","message_id":"<a@mail.example.com>","attachments":[{"index":0,"filename":"invoice.pdf","content_type":"application/pdf","size":48213}],"read":false,"received_at":"2026-12-20T09:14:02Z"}}}`,
+			func(d InboxEventData) bool {
+				return d.Source == "system" && d.ThreadID == "thr_1" && d.Thread != nil && d.Thread.UnreadCount == 1 && d.Email != nil && d.Email.Direction == "inbound" &&
+					d.Email.Attachments[0].Size == 48213 && d.Email.ReceivedAt.Equal(time.Date(2026, 12, 20, 9, 14, 2, 0, time.UTC)) && d.Read == nil && d.Inbox == nil
+			}},
+		{`{"id":"evt_4","type":"inbox.thread.labels.updated","created_at":"2026-12-20T09:15:00Z","workspace_id":"ws_1","data":{"source":"api","inbox_id":"ibx_1","thread_id":"thr_1","thread":` + threadJSON + `,"added":[{"id":"lbl_1","name":"Billing","color":"#F76B15","created_at":"2026-12-01T09:00:00Z"}],"removed":[{"id":"lbl_2","name":"Urgent","color":"#E5484D","created_at":"2026-12-01T09:00:00Z"}]}}`,
+			func(d InboxEventData) bool {
+				return d.Source == "api" && d.Added[0].Name == "Billing" && d.Removed[0].ID == "lbl_2" && d.Email == nil
+			}},
+		{`{"id":"evt_5","type":"inbox.thread.folder.updated","created_at":"2026-12-20T09:15:00Z","workspace_id":"ws_1","data":{"source":"dashboard","inbox_id":"ibx_1","thread_id":"thr_1","thread":` + threadJSON + `,"from":"inbox","to":"archive"}}`,
+			func(d InboxEventData) bool { return d.From == "inbox" && d.To == "archive" }},
+		{`{"id":"evt_6","type":"inbox.thread.read.updated","created_at":"2026-12-20T09:15:00Z","workspace_id":"ws_1","data":{"source":"api","inbox_id":"ibx_1","thread_id":"thr_1","thread":` + threadJSON + `,"read":true}}`,
+			func(d InboxEventData) bool { return d.Read != nil && *d.Read }},
+		{`{"id":"evt_7","type":"inbox.updated","created_at":"2026-12-20T09:15:00Z","workspace_id":"ws_1","data":{"source":"api","inbox_id":"ibx_1","inbox":{"object":"inbox","id":"ibx_1","domain_id":"dom_1","email_address":"support@reply.acme.com","name":"Support","from_name":"Acme","receiving":true,"unread":0,"last_received":null,"created_at":"2026-12-01T09:00:00Z","updated_at":"2026-12-20T09:15:00Z"}}}`,
+			func(d InboxEventData) bool { return d.Inbox != nil && d.Inbox.FromName == "Acme" && d.Thread == nil }},
+		{`{"id":"evt_8","type":"inbox.deleted","created_at":"2026-12-20T09:15:00Z","workspace_id":"ws_1","data":{"source":"api","inbox_id":"ibx_1"}}`,
+			func(d InboxEventData) bool { return d.InboxID == "ibx_1" && d.Inbox == nil && d.ThreadID == "" }},
+	} {
+		var event WebhookEvent
+		if err := json.Unmarshal([]byte(tc.body), &event); err != nil {
+			t.Fatal(err)
+		}
+		var data InboxEventData
+		if err := json.Unmarshal(event.Data, &data); err != nil {
+			t.Fatal(err)
+		}
+		if !tc.check(data) {
+			t.Errorf("%s: data = %+v", event.Type, data)
+		}
+		if again, _ := json.Marshal(data); !sameJSON(t, again, event.Data) {
+			t.Errorf("%s: data encodes as %s", event.Type, again)
+		}
+	}
+}
+
+func TestContactStepConfigs(t *testing.T) {
+	api := newFakeAPI(t)
+	api.answer(200, automationJSON)
+	join, _ := json.Marshal(AddToSegmentStepConfig{SegmentID: "seg_1"})
+	mark, _ := json.Marshal(ContactUpdateStepConfig{FirstName: String("Ann"), Unsubscribed: Bool(false), Properties: map[string]any{"plan": "pro", "seats": 3, "trial_ends": nil}})
+	_, err := api.client().Automations.Update(context.Background(), "aut_1", &UpdateAutomationParams{Steps: []AutomationStep{
+		{Key: "join", Type: "add_to_segment", Config: join},
+		{Key: "mark", Type: "contact_update", Config: mark},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"steps":[{"key":"join","type":"add_to_segment","config":{"segment_id":"seg_1"}},` +
+		`{"key":"mark","type":"contact_update","config":{"first_name":"Ann","unsubscribed":false,"properties":{"plan":"pro","seats":3,"trial_ends":null}}}]}`
+	if c := api.only(t); !sameJSON(t, c.Body, []byte(want)) {
+		t.Errorf("body = %s", c.Body)
+	}
 }
 
 func TestIdempotencyKeys(t *testing.T) {
@@ -1047,6 +1105,20 @@ func TestDecodedMarketingTypes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if run.Steps[0].Branch != "condition_met" || run.Steps[1].Branch != "" {
+		t.Errorf("run steps = %+v", run.Steps)
+	}
+
+	api.answer(200, `{"id":"run_2","automation_id":"aut_1","contact_id":"con_1","email":"jane@example.com","status":"completed","current_step":"mark","payload":null,"steps":[`+
+		`{"key":"join","type":"add_to_segment","status":"completed","segment_id":"seg_1","started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:00Z"},`+
+		`{"key":"mark","type":"contact_update","status":"completed","changes":{"first_name":"Ann","properties":{"plan":"pro","trial_ends":null}},"started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:00Z"},`+
+		`{"key":"again","type":"contact_update","status":"completed","reason":"no_change","started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:00Z"}],`+
+		`"next_run_at":null,"started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:00Z","created_at":"2026-12-01T09:00:00Z"}`)
+	run, err = client.Automations.GetRun(ctx, "aut_1", "run_2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ch := run.Steps[1].Changes; run.Steps[0].SegmentID != "seg_1" || ch == nil || *ch.FirstName != "Ann" || ch.LastName != nil || ch.Unsubscribed != nil ||
+		ch.Properties["plan"] != "pro" || ch.Properties["trial_ends"] != nil || len(ch.Properties) != 2 || run.Steps[2].Changes != nil || run.Steps[2].Reason != "no_change" {
 		t.Errorf("run steps = %+v", run.Steps)
 	}
 

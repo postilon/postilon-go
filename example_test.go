@@ -168,6 +168,10 @@ func ExampleVerifyWebhookSignature() {
 			var data postilon.InboundEventData
 			_ = json.Unmarshal(event.Data, &data)
 			log.Println("reply from", data.From, "to", data.Recipient)
+		case "inbox.email.received":
+			var data postilon.InboxEventData
+			_ = json.Unmarshal(event.Data, &data)
+			log.Println("new message in", data.Thread.Subject)
 		}
 		w.WriteHeader(http.StatusOK)
 	})

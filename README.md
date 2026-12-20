@@ -162,7 +162,7 @@ http.HandleFunc("/webhooks/postilon", func(w http.ResponseWriter, r *http.Reques
 })
 ```
 
-`event.Data` is the event's JSON data: decode it into `EmailEventData` for the `email.*` delivery events, `InboundEventData` for `email.received` and `TestEventData` for `webhook.test`. `client.Webhooks.VerifySignature(...)` is the same function. Answer with a `2xx` within 8 seconds and do slow work afterwards. Events can arrive more than once and out of order, so use the event `ID` to ignore duplicates. See [Webhooks](https://postilon.com/docs/webhooks).
+`event.Data` is the event's JSON data: decode it into `EmailEventData` for the `email.*` delivery events, `InboundEventData` for `email.received`, `InboxEventData` for the [inbox events](https://postilon.com/docs/webhooks#inbox-events) and `TestEventData` for `webhook.test`. The inbox events are `inbox.created`, `inbox.updated`, `inbox.deleted`, `inbox.thread.created`, `inbox.email.received`, `inbox.email.sent`, `inbox.thread.folder.updated`, `inbox.thread.read.updated` and `inbox.thread.labels.updated`; each sets the `InboxEventData` fields it concerns, such as `Thread` and `Email` (the message without its HTML and text) for `inbox.email.received`. `SubscribedEvents: []string{"*"}` gets every type, including those added later. `client.Webhooks.VerifySignature(...)` is the same function. Answer with a `2xx` within 8 seconds and do slow work afterwards. Events can arrive more than once and out of order, so use the event `ID` to ignore duplicates. See [Webhooks](https://postilon.com/docs/webhooks).
 
 ## Receive email
 
@@ -253,6 +253,18 @@ _, err = client.Automations.TestStep(ctx, a.ID, "upgrade", &postilon.TestAutomat
 ```
 
 A run's steps give the `Branch` each condition with branches took.
+
+Two steps [change the contact](https://postilon.com/docs/automations#add-to-segment-and-update-contact) instead of sending email: `add_to_segment` adds it to a segment, and `contact_update` changes it as `Contacts.Update` does (properties are merged, and a nil value removes one). `AddToSegmentStepConfig` and `ContactUpdateStepConfig` marshal into their `Config`:
+
+```go
+mark, _ := json.Marshal(postilon.ContactUpdateStepConfig{Properties: map[string]any{"plan": "pro", "trial_ends": nil}})
+steps := []postilon.AutomationStep{
+	{Key: "join_customers", Type: "add_to_segment", Config: json.RawMessage(`{"segment_id": "seg_…"}`)},
+	{Key: "mark_onboarded", Type: "contact_update", Config: mark},
+}
+```
+
+In a run, such a step has the `SegmentID` it added the contact to, or the `Changes` it made. One that changes nothing completes with the `Reason` `already_in_segment` or `no_change`; one whose segment or property was deleted fails the run (`segment_not_found`, `property_not_found`, `property_type_mismatch`).
 
 ## API keys and credits
 
