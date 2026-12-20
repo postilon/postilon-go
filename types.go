@@ -143,6 +143,8 @@ type ListEmailsParams struct {
 	Days int
 	// Stream keeps emails sent in this stream.
 	Stream string
+	// APIKeyID keeps emails sent with this API key, through the API or the SMTP relay.
+	APIKeyID string
 }
 
 // EmailEvent is something that happened to an email, such as email.delivered.
@@ -195,6 +197,9 @@ type Email struct {
 	ContentPurgedAt *time.Time   `json:"content_purged_at,omitempty"`
 	// MessageID is the Message-ID header recipients see, once sent.
 	MessageID string `json:"message_id,omitempty"`
+	// APIKeyID is the API key that sent it; empty for emails sent from the dashboard and
+	// broadcasts.
+	APIKeyID string `json:"api_key_id,omitempty"`
 }
 
 // Domains
@@ -1305,4 +1310,112 @@ type AnalyticsReport struct {
 	Rates   AnalyticsRates    `json:"rates"`
 	Domains []DomainAnalytics `json:"domains"`
 	Bounces BounceCounts      `json:"bounces"`
+}
+
+// Workspace
+
+// WorkspaceUsage is the answer to Workspaces.Usage.
+type WorkspaceUsage struct {
+	Domains int `json:"domains"`
+	// DomainsLimit is 3 until the first top-up, -1 for no limit.
+	DomainsLimit int `json:"domains_limit"`
+	// APIRateLimit is the requests per second the workspace may make.
+	APIRateLimit int `json:"api_rate_limit"`
+	Members      int `json:"members"`
+	// Invited counts pending invitations.
+	Invited int `json:"invited"`
+}
+
+// API keys
+
+// APIKey is an API key, without its secret.
+type APIKey struct {
+	ID          string `json:"id"`
+	WorkspaceID string `json:"workspace_id"`
+	Name        string `json:"name"`
+	// KeyPrefix is the key's first characters, to tell it apart.
+	KeyPrefix string `json:"key_prefix"`
+	// Scope is full_access or sending_access.
+	Scope string `json:"scope"`
+	// Environment is live or test.
+	Environment string `json:"environment"`
+	// DomainID, when set, is the only domain the key sends from.
+	DomainID string `json:"domain_id,omitempty"`
+	// Stream, when set, is the only stream the key sends in.
+	Stream     string     `json:"stream,omitempty"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+	// Status is active, revoked or expired.
+	Status    string    `json:"status"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// CreateAPIKeyParams is the body of POST /v1/api-keys. Name is required.
+type CreateAPIKeyParams struct {
+	Name string `json:"name"`
+	// Scope is full_access (the default) or sending_access, which can only call /v1/emails.
+	Scope string `json:"scope,omitempty"`
+	// Environment is live (the default) or test.
+	Environment string `json:"environment,omitempty"`
+	// ExpiresInDays is the days until the key expires, at most 3650; 0 never.
+	ExpiresInDays int `json:"expires_in_days,omitempty"`
+	// DomainID limits the key to sending from this domain.
+	DomainID string `json:"domain_id,omitempty"`
+	// Stream limits the key to sending in this stream.
+	Stream string `json:"stream,omitempty"`
+}
+
+// CreateAPIKeyResponse is the answer to APIKeys.Create.
+type CreateAPIKeyResponse struct {
+	APIKey APIKey `json:"api_key"`
+	// Token is the key itself (ps_live_… or ps_test_…), returned only this once.
+	Token string `json:"token"`
+}
+
+// Credits
+
+// CreditsParams changes GET /v1/credits.
+type CreditsParams struct {
+	// TZ is an IANA time zone for the months of MonthlyUsage, such as Asia/Jakarta; UTC when empty.
+	TZ string
+}
+
+// CreditsSummary is the workspace's credit balance, the answer to Credits.Get.
+type CreditsSummary struct {
+	CreditBalance int `json:"credit_balance"`
+	// NextExpiry is the next unused credits to expire (credits last 90 days), or nil.
+	NextExpiry *CreditExpiry `json:"next_expiry"`
+	// LiveSent24h counts the live recipients sent in the last 24 hours.
+	LiveSent24h int `json:"live_sent_24h"`
+	// MonthlyUsage is the credits used per month, the last 12 months with any use, newest first.
+	MonthlyUsage []MonthUsage `json:"monthly_usage"`
+}
+
+// CreditExpiry is when credits expire, and how many.
+type CreditExpiry struct {
+	At      time.Time `json:"at"`
+	Credits int       `json:"credits"`
+}
+
+// MonthUsage is the credits used in one month.
+type MonthUsage struct {
+	// Month is YYYY-MM.
+	Month   string `json:"month"`
+	Credits int    `json:"credits"`
+}
+
+// CreditLedgerEntry is one change of the credit balance.
+type CreditLedgerEntry struct {
+	ID          string `json:"id"`
+	WorkspaceID string `json:"workspace_id"`
+	// Amount is positive when credits were added, negative when they were used.
+	Amount       int `json:"amount"`
+	BalanceAfter int `json:"balance_after"`
+	// TransactionType is signup_bonus, topup, auto_recharge, usage, refund or another type.
+	TransactionType string `json:"transaction_type"`
+	Description     string `json:"description"`
+	// ExpiresAt is when the credits this entry added expire.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
 }

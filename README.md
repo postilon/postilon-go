@@ -37,7 +37,7 @@ Every method takes a `context.Context` first and returns the decoded response. `
 
 | Field | Methods |
 | --- | --- |
-| `client.Emails` | `Send`, `SendBatch` (up to 100, all or nothing), `Get`, `List`, `Cancel` (a queued or scheduled email) |
+| `client.Emails` | `Send`, `SendBatch` (up to 100, all or nothing), `Get`, `List`, `Cancel` (a queued or scheduled email), `ExportCSV` (every email, as CSV) |
 | `client.Domains` | `Create`, `List`, `Get`, `Verify` (check DNS now), `Update` (tracking, inbound), `Delete`, `GetTracking`, `SetTracking`, `VerifyTracking`, `DeleteTracking` (a custom tracking subdomain) |
 | `client.Templates` | `Create`, `List`, `Get`, `Update`, `Delete` |
 | `client.Files` | `Upload`, `List`, `Delete` |
@@ -55,6 +55,9 @@ Every method takes a `context.Context` first and returns the decoded response. `
 | `client.Events` | `Send`, `Create`, `List`, `Get`, `Update` (the schema), `Delete` |
 | `client.Marketing` | `Usage`, `GetSettings`, `UpdateSettings` (the postal address broadcasts show) |
 | `client.Analytics` | `Get` (emails per day, rates, sender domains and bounces) |
+| `client.APIKeys` | `Create`, `List`, `Revoke`, `Delete` |
+| `client.Credits` | `Get` (balance, next expiry, live recipients in the last 24 hours), `ListLedger` (every change of the balance) |
+| `client.Workspaces` | `Usage` (domains, members and request rate against the limits) |
 
 Optional fields of an update are pointers, so that `false` and `""` can be sent: use `postilon.Bool` and `postilon.String`.
 
@@ -224,6 +227,24 @@ res, err := client.Events.Send(ctx, &postilon.SendEventParams{
 ```
 
 Steps take their `Config` as JSON, such as ``json.RawMessage(`{"duration": "3 days"}`)`` for a `delay`.
+
+## API keys and credits
+
+The `Token` of a new API key is returned only once, so store it right away:
+
+```go
+created, err := client.APIKeys.Create(ctx, &postilon.CreateAPIKeyParams{
+	Name:   "Billing service",
+	Scope:  "sending_access",
+	Stream: "receipts",
+})
+// created.Token: "ps_live_…"; created.APIKey.ID: "key_…"
+sent, err := client.Emails.List(ctx, &postilon.ListEmailsParams{APIKeyID: created.APIKey.ID})
+```
+
+`CreateAPIKeyParams` also takes `Environment` (`live` or `test`), `ExpiresInDays` and `DomainID`, which lets the key send only from that domain. A key cannot create one that may do more than itself (`403 insufficient_scope`). `Revoke` stops a key at once.
+
+`client.Credits.Get` returns the `CreditBalance`, the `NextExpiry` and `LiveSent24h`, and `ListLedger` every change of the balance, newest first. Credits are bought in the dashboard.
 
 ## Inboxes
 

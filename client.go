@@ -28,7 +28,7 @@ import (
 
 const (
 	// Version is the version of this package.
-	Version = "1.1.0"
+	Version = "1.2.0"
 	// DefaultBaseURL is the address of the Postilon API.
 	DefaultBaseURL = "https://api.postilon.com"
 
@@ -56,6 +56,10 @@ type Client struct {
 	Events            *Events
 	Marketing         *Marketing
 	Analytics         *Analytics
+
+	APIKeys    *APIKeys
+	Credits    *Credits
+	Workspaces *Workspaces
 
 	apiKey     string
 	baseURL    string
@@ -106,6 +110,9 @@ func NewClient(apiKey string, opts ...Option) *Client {
 	c.Events = &Events{c}
 	c.Marketing = &Marketing{c}
 	c.Analytics = &Analytics{c}
+	c.APIKeys = &APIKeys{c}
+	c.Credits = &Credits{c}
+	c.Workspaces = &Workspaces{c}
 	return c
 }
 
@@ -240,6 +247,9 @@ func (r *Emails) List(ctx context.Context, params *ListEmailsParams) (*List[Emai
 		if params.Stream != "" {
 			q.Set("stream", params.Stream)
 		}
+		if params.APIKeyID != "" {
+			q.Set("api_key_id", params.APIKeyID)
+		}
 	}
 	return do[List[Email]](ctx, r.c, http.MethodGet, "/v1/emails", q, nil)
 }
@@ -248,6 +258,12 @@ func (r *Emails) List(ctx context.Context, params *ListEmailsParams) (*List[Emai
 // 409 cannot_cancel.
 func (r *Emails) Cancel(ctx context.Context, emailID string) (*Email, error) {
 	return do[Email](ctx, r.c, http.MethodPost, "/v1/emails/"+pathID(emailID)+"/cancel", nil, nil)
+}
+
+// ExportCSV downloads every email of the workspace as CSV, newest first
+// (GET /v1/emails/export.csv), for encoding/csv.
+func (r *Emails) ExportCSV(ctx context.Context) ([]byte, error) {
+	return r.c.request(ctx, http.MethodGet, "/v1/emails/export.csv", nil, nil, "", nil)
 }
 
 // Domains manages sending domains.
@@ -1101,4 +1117,54 @@ func (r *Analytics) Get(ctx context.Context, params *AnalyticsParams) (*Analytic
 		}
 	}
 	return do[AnalyticsReport](ctx, r.c, http.MethodGet, "/v1/analytics", q, nil)
+}
+
+// APIKeys manages the workspace's API keys. A key cannot create one that may do more than itself.
+type APIKeys struct{ c *Client }
+
+// Create creates an API key. The response's Token is the key itself, returned only this once.
+func (r *APIKeys) Create(ctx context.Context, params *CreateAPIKeyParams) (*CreateAPIKeyResponse, error) {
+	return do[CreateAPIKeyResponse](ctx, r.c, http.MethodPost, "/v1/api-keys", nil, params)
+}
+
+// List returns the API keys, without their secret. params may be nil.
+func (r *APIKeys) List(ctx context.Context, params *ListParams) (*List[APIKey], error) {
+	return do[List[APIKey]](ctx, r.c, http.MethodGet, "/v1/api-keys", listQuery(params), nil)
+}
+
+// Revoke stops an API key at once; it stays listed as revoked.
+func (r *APIKeys) Revoke(ctx context.Context, apiKeyID string) (*APIKey, error) {
+	return do[APIKey](ctx, r.c, http.MethodPost, "/v1/api-keys/"+pathID(apiKeyID)+"/revoke", nil, nil)
+}
+
+// Delete deletes an API key.
+func (r *APIKeys) Delete(ctx context.Context, apiKeyID string) error {
+	_, err := r.c.request(ctx, http.MethodDelete, "/v1/api-keys/"+pathID(apiKeyID), nil, nil, "", nil)
+	return err
+}
+
+// Credits reads the workspace's credits. Credits are bought in the dashboard.
+type Credits struct{ c *Client }
+
+// Get returns the credit balance, the next expiry and the live recipients sent in the last
+// 24 hours. params may be nil.
+func (r *Credits) Get(ctx context.Context, params *CreditsParams) (*CreditsSummary, error) {
+	var q url.Values
+	if params != nil && params.TZ != "" {
+		q = url.Values{"tz": {params.TZ}}
+	}
+	return do[CreditsSummary](ctx, r.c, http.MethodGet, "/v1/credits", q, nil)
+}
+
+// ListLedger returns every change of the credit balance, newest first. params may be nil.
+func (r *Credits) ListLedger(ctx context.Context, params *ListParams) (*List[CreditLedgerEntry], error) {
+	return do[List[CreditLedgerEntry]](ctx, r.c, http.MethodGet, "/v1/credits/ledger", listQuery(params), nil)
+}
+
+// Workspaces reads the workspace the API key belongs to.
+type Workspaces struct{ c *Client }
+
+// Usage returns the workspace's domains, members and request rate against its limits.
+func (r *Workspaces) Usage(ctx context.Context) (*WorkspaceUsage, error) {
+	return do[WorkspaceUsage](ctx, r.c, http.MethodGet, "/v1/workspaces/usage", nil, nil)
 }
