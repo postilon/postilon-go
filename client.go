@@ -1,4 +1,4 @@
-// Package postilon is a client for the Postilon transactional email API
+// Package postilon is a client for the Postilon email API
 // (https://postilon.com/docs).
 //
 //	client := postilon.NewClient(os.Getenv("POSTILON_API_KEY"))
@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -27,7 +28,7 @@ import (
 
 const (
 	// Version is the version of this package.
-	Version = "1.0.0"
+	Version = "1.1.0"
 	// DefaultBaseURL is the address of the Postilon API.
 	DefaultBaseURL = "https://api.postilon.com"
 
@@ -44,6 +45,17 @@ type Client struct {
 	Streams      *Streams
 	Webhooks     *Webhooks
 	Inbound      *Inbound
+	Inboxes      *Inboxes
+
+	Contacts          *Contacts
+	ContactProperties *ContactProperties
+	Segments          *Segments
+	Topics            *Topics
+	Broadcasts        *Broadcasts
+	Automations       *Automations
+	Events            *Events
+	Marketing         *Marketing
+	Analytics         *Analytics
 
 	apiKey     string
 	baseURL    string
@@ -84,26 +96,43 @@ func NewClient(apiKey string, opts ...Option) *Client {
 	c.Streams = &Streams{c}
 	c.Webhooks = &Webhooks{c}
 	c.Inbound = &Inbound{c}
+	c.Inboxes = &Inboxes{c}
+	c.Contacts = &Contacts{c}
+	c.ContactProperties = &ContactProperties{c}
+	c.Segments = &Segments{c}
+	c.Topics = &Topics{c}
+	c.Broadcasts = &Broadcasts{c}
+	c.Automations = &Automations{c}
+	c.Events = &Events{c}
+	c.Marketing = &Marketing{c}
+	c.Analytics = &Analytics{c}
 	return c
 }
 
 // request sends one API request. A non-nil body is sent as JSON. A successful response is
 // decoded into out when out is not nil, and its body is returned as well.
 func (c *Client) request(ctx context.Context, method, path string, query url.Values, body any, idempotencyKey string, out any) ([]byte, error) {
+	var reader io.Reader
+	contentType := ""
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		reader, contentType = bytes.NewReader(data), "application/json"
+	}
+	return c.send(ctx, method, path, query, reader, contentType, idempotencyKey, out)
+}
+
+// send sends one API request with a body of contentType (none when reader is nil), and decodes
+// a successful response into out as request does.
+func (c *Client) send(ctx context.Context, method, path string, query url.Values, reader io.Reader, contentType, idempotencyKey string, out any) ([]byte, error) {
 	if c.apiKey == "" {
 		return nil, ErrMissingAPIKey
 	}
 	u := c.baseURL + path
 	if len(query) > 0 {
 		u += "?" + query.Encode()
-	}
-	var reader io.Reader
-	if body != nil {
-		data, err := json.Marshal(body)
-		if err != nil {
-			return nil, err
-		}
-		reader = bytes.NewReader(data)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, reader)
 	if err != nil {
@@ -112,8 +141,8 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 	req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", userAgent)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
 	}
 	if idempotencyKey != "" {
 		req.Header.Set("Idempotency-Key", idempotencyKey)
@@ -252,6 +281,29 @@ func (r *Domains) Update(ctx context.Context, domainID string, params *UpdateDom
 // Delete removes a domain.
 func (r *Domains) Delete(ctx context.Context, domainID string) error {
 	_, err := r.c.request(ctx, http.MethodDelete, "/v1/domains/"+pathID(domainID), nil, nil, "", nil)
+	return err
+}
+
+// GetTracking returns the domain's custom tracking subdomain; its Hostname is empty when the
+// domain has none.
+func (r *Domains) GetTracking(ctx context.Context, domainID string) (*TrackingDomain, error) {
+	return do[TrackingDomain](ctx, r.c, http.MethodGet, "/v1/domains/"+pathID(domainID)+"/tracking", nil, nil)
+}
+
+// SetTracking sets the domain's tracking subdomain, such as links for links.acme.com. Add the
+// CNAME in the response's Record at your DNS provider.
+func (r *Domains) SetTracking(ctx context.Context, domainID string, params *SetTrackingDomainParams) (*TrackingDomain, error) {
+	return do[TrackingDomain](ctx, r.c, http.MethodPut, "/v1/domains/"+pathID(domainID)+"/tracking", nil, params)
+}
+
+// VerifyTracking checks the tracking subdomain again now.
+func (r *Domains) VerifyTracking(ctx context.Context, domainID string) (*TrackingDomain, error) {
+	return do[TrackingDomain](ctx, r.c, http.MethodPost, "/v1/domains/"+pathID(domainID)+"/tracking/verify", nil, nil)
+}
+
+// DeleteTracking removes the tracking subdomain; new emails use track.postilon.com again.
+func (r *Domains) DeleteTracking(ctx context.Context, domainID string) error {
+	_, err := r.c.request(ctx, http.MethodDelete, "/v1/domains/"+pathID(domainID)+"/tracking", nil, nil, "", nil)
 	return err
 }
 
@@ -448,4 +500,605 @@ func (r *Inbound) Attachment(ctx context.Context, inboundID string, index int) (
 // Raw downloads the message as received (RFC 5322), for net/mail.ReadMessage.
 func (r *Inbound) Raw(ctx context.Context, inboundID string) ([]byte, error) {
 	return r.c.request(ctx, http.MethodGet, "/v1/inbound/"+pathID(inboundID)+"/raw", nil, nil, "", nil)
+}
+
+// Inboxes keeps the mail to an address in threads to read, label and answer
+// (https://postilon.com/docs/inboxes). inboxID is the inbox's ID (ibx_…) or its address.
+type Inboxes struct{ c *Client }
+
+func inboxPath(inboxID string) string { return "/v1/inboxes/" + pathID(inboxID) }
+
+func threadPath(inboxID, threadID string) string {
+	return inboxPath(inboxID) + "/threads/" + pathID(threadID)
+}
+
+// Create creates an inbox on an inbound domain. A workspace can have 3.
+func (r *Inboxes) Create(ctx context.Context, params *CreateInboxParams) (*Inbox, error) {
+	return do[Inbox](ctx, r.c, http.MethodPost, "/v1/inboxes", nil, params)
+}
+
+// List returns the inboxes, newest first.
+func (r *Inboxes) List(ctx context.Context) (*List[Inbox], error) {
+	return do[List[Inbox]](ctx, r.c, http.MethodGet, "/v1/inboxes", nil, nil)
+}
+
+// Get returns an inbox.
+func (r *Inboxes) Get(ctx context.Context, inboxID string) (*Inbox, error) {
+	return do[Inbox](ctx, r.c, http.MethodGet, inboxPath(inboxID), nil, nil)
+}
+
+// Update changes an inbox's name or from name.
+func (r *Inboxes) Update(ctx context.Context, inboxID string, params *UpdateInboxParams) (*Inbox, error) {
+	return do[Inbox](ctx, r.c, http.MethodPatch, inboxPath(inboxID), nil, params)
+}
+
+// Delete deletes an inbox with its threads and labels; its messages stay under Receiving and Emails.
+func (r *Inboxes) Delete(ctx context.Context, inboxID string) error {
+	_, err := r.c.request(ctx, http.MethodDelete, inboxPath(inboxID), nil, nil, "", nil)
+	return err
+}
+
+// SendEmail sends a new email from the inbox, starting a thread. It needs a live key. Set
+// params.IdempotencyKey so a retry never sends twice.
+func (r *Inboxes) SendEmail(ctx context.Context, inboxID string, params *SendInboxEmailParams) (*InboxEmailResponse, error) {
+	out := new(InboxEmailResponse)
+	if _, err := r.c.request(ctx, http.MethodPost, inboxPath(inboxID)+"/emails", nil, params, params.IdempotencyKey, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func threadQuery(p *ListThreadsParams) url.Values {
+	q := url.Values{}
+	if p == nil {
+		return q
+	}
+	pageQuery(q, p.Limit, p.Offset)
+	if len(p.Folders) > 0 {
+		q.Set("folders", strings.Join(p.Folders, ","))
+	}
+	if len(p.Labels) > 0 {
+		q.Set("labels", strings.Join(p.Labels, ","))
+	}
+	if p.Read != nil {
+		q.Set("read", strconv.FormatBool(*p.Read))
+	}
+	if p.Q != "" {
+		q.Set("q", p.Q)
+	}
+	return q
+}
+
+// ListThreads returns threads, most recently active first; without Folders, those in inbox.
+// params may be nil.
+func (r *Inboxes) ListThreads(ctx context.Context, inboxID string, params *ListThreadsParams) (*List[InboxThread], error) {
+	return do[List[InboxThread]](ctx, r.c, http.MethodGet, inboxPath(inboxID)+"/threads", threadQuery(params), nil)
+}
+
+// SearchThreads returns the threads whose subject, addresses or text match query, with the
+// filters of params, which may be nil.
+func (r *Inboxes) SearchThreads(ctx context.Context, inboxID, query string, params *ListThreadsParams) (*List[InboxThread], error) {
+	q := threadQuery(params)
+	q.Set("query", query)
+	return do[List[InboxThread]](ctx, r.c, http.MethodGet, inboxPath(inboxID)+"/threads/search", q, nil)
+}
+
+// GetThread returns a thread.
+func (r *Inboxes) GetThread(ctx context.Context, inboxID, threadID string) (*InboxThread, error) {
+	return do[InboxThread](ctx, r.c, http.MethodGet, threadPath(inboxID, threadID), nil, nil)
+}
+
+// UpdateThread marks a thread read or unread, or moves it to another folder.
+func (r *Inboxes) UpdateThread(ctx context.Context, inboxID, threadID string, params *UpdateThreadParams) (*InboxThread, error) {
+	return do[InboxThread](ctx, r.c, http.MethodPatch, threadPath(inboxID, threadID), nil, params)
+}
+
+// DeleteThread moves a thread to the trash, where it is deleted for good 30 days later.
+func (r *Inboxes) DeleteThread(ctx context.Context, inboxID, threadID string) error {
+	_, err := r.c.request(ctx, http.MethodDelete, threadPath(inboxID, threadID), nil, nil, "", nil)
+	return err
+}
+
+// ListThreadEmails returns a thread's messages with their content, oldest first.
+func (r *Inboxes) ListThreadEmails(ctx context.Context, inboxID, threadID string) (*List[InboxMessage], error) {
+	return do[List[InboxMessage]](ctx, r.c, http.MethodGet, threadPath(inboxID, threadID)+"/emails", nil, nil)
+}
+
+// GetThreadEmail returns one message of a thread: inb_… for a received one, msg_… for a sent one.
+func (r *Inboxes) GetThreadEmail(ctx context.Context, inboxID, threadID, emailID string) (*InboxMessage, error) {
+	return do[InboxMessage](ctx, r.c, http.MethodGet, threadPath(inboxID, threadID)+"/emails/"+pathID(emailID), nil, nil)
+}
+
+// Reply answers a message of a thread from the inbox, in the same thread. It needs a live key.
+// Set params.IdempotencyKey so a retry never sends twice.
+func (r *Inboxes) Reply(ctx context.Context, inboxID, threadID, emailID string, params *ReplyParams) (*InboxEmailResponse, error) {
+	out := new(InboxEmailResponse)
+	path := threadPath(inboxID, threadID) + "/emails/" + pathID(emailID) + "/reply"
+	if _, err := r.c.request(ctx, http.MethodPost, path, nil, params, params.IdempotencyKey, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// AddThreadLabels adds labels (lbl_…) to a thread and returns its labels.
+func (r *Inboxes) AddThreadLabels(ctx context.Context, inboxID, threadID string, labelIDs []string) (*List[InboxLabel], error) {
+	body := map[string][]string{"labels": labelIDs}
+	return do[List[InboxLabel]](ctx, r.c, http.MethodPost, threadPath(inboxID, threadID)+"/labels", nil, body)
+}
+
+// SetThreadLabels replaces a thread's labels; no IDs clears them.
+func (r *Inboxes) SetThreadLabels(ctx context.Context, inboxID, threadID string, labelIDs []string) (*List[InboxLabel], error) {
+	if labelIDs == nil {
+		labelIDs = []string{}
+	}
+	body := map[string][]string{"labels": labelIDs}
+	return do[List[InboxLabel]](ctx, r.c, http.MethodPut, threadPath(inboxID, threadID)+"/labels", nil, body)
+}
+
+// RemoveThreadLabel takes a label off a thread and returns the labels left.
+func (r *Inboxes) RemoveThreadLabel(ctx context.Context, inboxID, threadID, labelID string) (*List[InboxLabel], error) {
+	return do[List[InboxLabel]](ctx, r.c, http.MethodDelete, threadPath(inboxID, threadID)+"/labels/"+pathID(labelID), nil, nil)
+}
+
+// CreateLabel creates a label in the inbox. An inbox has up to 100.
+func (r *Inboxes) CreateLabel(ctx context.Context, inboxID string, params *CreateLabelParams) (*InboxLabel, error) {
+	return do[InboxLabel](ctx, r.c, http.MethodPost, inboxPath(inboxID)+"/labels", nil, params)
+}
+
+// ListLabels returns the inbox's labels, oldest first.
+func (r *Inboxes) ListLabels(ctx context.Context, inboxID string) (*List[InboxLabel], error) {
+	return do[List[InboxLabel]](ctx, r.c, http.MethodGet, inboxPath(inboxID)+"/labels", nil, nil)
+}
+
+// UpdateLabel renames or recolors a label.
+func (r *Inboxes) UpdateLabel(ctx context.Context, inboxID, labelID string, params *UpdateLabelParams) (*InboxLabel, error) {
+	return do[InboxLabel](ctx, r.c, http.MethodPatch, inboxPath(inboxID)+"/labels/"+pathID(labelID), nil, params)
+}
+
+// DeleteLabel deletes a label; it leaves every thread.
+func (r *Inboxes) DeleteLabel(ctx context.Context, inboxID, labelID string) error {
+	_, err := r.c.request(ctx, http.MethodDelete, inboxPath(inboxID)+"/labels/"+pathID(labelID), nil, nil, "", nil)
+	return err
+}
+
+// Contacts manages the Audience's contacts (https://postilon.com/docs/audience). A contact is
+// named by its ID or its email address.
+type Contacts struct{ c *Client }
+
+func contactPath(contact string) string { return "/v1/contacts/" + pathID(contact) }
+
+// Create creates a contact. An address in use fails with 409 already_exists.
+func (r *Contacts) Create(ctx context.Context, params *CreateContactParams) (*Contact, error) {
+	return do[Contact](ctx, r.c, http.MethodPost, "/v1/contacts", nil, params)
+}
+
+// List returns contacts, newest first. params may be nil.
+func (r *Contacts) List(ctx context.Context, params *ListContactsParams) (*List[Contact], error) {
+	var q url.Values
+	if params != nil {
+		q = pageQuery(url.Values{}, params.Limit, params.Offset)
+		if params.Q != "" {
+			q.Set("q", params.Q)
+		}
+		if params.SegmentID != "" {
+			q.Set("segment_id", params.SegmentID)
+		}
+	}
+	return do[List[Contact]](ctx, r.c, http.MethodGet, "/v1/contacts", q, nil)
+}
+
+// Get returns a contact by ID or email address.
+func (r *Contacts) Get(ctx context.Context, contact string) (*Contact, error) {
+	return do[Contact](ctx, r.c, http.MethodGet, contactPath(contact), nil, nil)
+}
+
+// Update changes the fields params sets; Properties are merged, and a nil value removes one.
+func (r *Contacts) Update(ctx context.Context, contact string, params *UpdateContactParams) (*Contact, error) {
+	return do[Contact](ctx, r.c, http.MethodPatch, contactPath(contact), nil, params)
+}
+
+// Delete deletes a contact.
+func (r *Contacts) Delete(ctx context.Context, contact string) error {
+	_, err := r.c.request(ctx, http.MethodDelete, contactPath(contact), nil, nil, "", nil)
+	return err
+}
+
+// ListSegments returns the segments the contact is in.
+func (r *Contacts) ListSegments(ctx context.Context, contact string) (*List[Segment], error) {
+	return do[List[Segment]](ctx, r.c, http.MethodGet, contactPath(contact)+"/segments", nil, nil)
+}
+
+// AddToSegment adds the contact to a segment.
+func (r *Contacts) AddToSegment(ctx context.Context, contact, segmentID string) error {
+	_, err := r.c.request(ctx, http.MethodPost, contactPath(contact)+"/segments/"+pathID(segmentID), nil, nil, "", nil)
+	return err
+}
+
+// RemoveFromSegment removes the contact from a segment.
+func (r *Contacts) RemoveFromSegment(ctx context.Context, contact, segmentID string) error {
+	_, err := r.c.request(ctx, http.MethodDelete, contactPath(contact)+"/segments/"+pathID(segmentID), nil, nil, "", nil)
+	return err
+}
+
+// ListTopics returns the contact's subscription to every topic.
+func (r *Contacts) ListTopics(ctx context.Context, contact string) (*List[ContactTopic], error) {
+	return do[List[ContactTopic]](ctx, r.c, http.MethodGet, contactPath(contact)+"/topics", nil, nil)
+}
+
+// UpdateTopics changes the contact's subscriptions and returns them all.
+func (r *Contacts) UpdateTopics(ctx context.Context, contact string, topics []TopicSubscription) (*List[ContactTopic], error) {
+	body := map[string][]TopicSubscription{"topics": topics}
+	return do[List[ContactTopic]](ctx, r.c, http.MethodPatch, contactPath(contact)+"/topics", nil, body)
+}
+
+// Import imports contacts from a CSV file with a header row, all or nothing.
+func (r *Contacts) Import(ctx context.Context, params *ImportContactsParams) (*ContactImport, error) {
+	var buf bytes.Buffer
+	form := multipart.NewWriter(&buf)
+	filename := params.Filename
+	if filename == "" {
+		filename = "contacts.csv"
+	}
+	part, err := form.CreateFormFile("file", filename)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := part.Write(params.Content); err != nil {
+		return nil, err
+	}
+	fields := map[string]any{}
+	if params.ColumnMap != nil {
+		fields["column_map"] = params.ColumnMap
+	}
+	if len(params.Segments) > 0 {
+		fields["segments"] = params.Segments
+	}
+	if len(params.Topics) > 0 {
+		fields["topics"] = params.Topics
+	}
+	for _, name := range []string{"column_map", "segments", "topics"} {
+		v, ok := fields[name]
+		if !ok {
+			continue
+		}
+		data, err := json.Marshal(v)
+		if err != nil {
+			return nil, err
+		}
+		if err := form.WriteField(name, string(data)); err != nil {
+			return nil, err
+		}
+	}
+	if params.OnConflict != "" {
+		if err := form.WriteField("on_conflict", params.OnConflict); err != nil {
+			return nil, err
+		}
+	}
+	if err := form.Close(); err != nil {
+		return nil, err
+	}
+	out := new(ContactImport)
+	if _, err := r.c.send(ctx, http.MethodPost, "/v1/contacts/imports", nil, &buf, form.FormDataContentType(), "", out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ListImports returns recent imports.
+func (r *Contacts) ListImports(ctx context.Context) (*List[ContactImport], error) {
+	return do[List[ContactImport]](ctx, r.c, http.MethodGet, "/v1/contacts/imports", nil, nil)
+}
+
+// GetImport returns an import.
+func (r *Contacts) GetImport(ctx context.Context, importID string) (*ContactImport, error) {
+	return do[ContactImport](ctx, r.c, http.MethodGet, "/v1/contacts/imports/"+pathID(importID), nil, nil)
+}
+
+// ContactProperties manages the properties contacts can carry, such as plan.
+type ContactProperties struct{ c *Client }
+
+// Create defines a property. A key in use fails with 409 already_exists.
+func (r *ContactProperties) Create(ctx context.Context, params *CreateContactPropertyParams) (*ContactProperty, error) {
+	return do[ContactProperty](ctx, r.c, http.MethodPost, "/v1/contact-properties", nil, params)
+}
+
+// List returns every property.
+func (r *ContactProperties) List(ctx context.Context) (*List[ContactProperty], error) {
+	return do[List[ContactProperty]](ctx, r.c, http.MethodGet, "/v1/contact-properties", nil, nil)
+}
+
+// Get returns a property.
+func (r *ContactProperties) Get(ctx context.Context, propertyID string) (*ContactProperty, error) {
+	return do[ContactProperty](ctx, r.c, http.MethodGet, "/v1/contact-properties/"+pathID(propertyID), nil, nil)
+}
+
+// Update changes a property's fallback value.
+func (r *ContactProperties) Update(ctx context.Context, propertyID string, params *UpdateContactPropertyParams) (*ContactProperty, error) {
+	return do[ContactProperty](ctx, r.c, http.MethodPatch, "/v1/contact-properties/"+pathID(propertyID), nil, params)
+}
+
+// Delete deletes a property and every contact's value of it.
+func (r *ContactProperties) Delete(ctx context.Context, propertyID string) error {
+	_, err := r.c.request(ctx, http.MethodDelete, "/v1/contact-properties/"+pathID(propertyID), nil, nil, "", nil)
+	return err
+}
+
+// Segments manages the groups of contacts broadcasts go to.
+type Segments struct{ c *Client }
+
+// Create creates a segment.
+func (r *Segments) Create(ctx context.Context, params *SegmentParams) (*Segment, error) {
+	return do[Segment](ctx, r.c, http.MethodPost, "/v1/segments", nil, params)
+}
+
+// List returns every segment with its contact count.
+func (r *Segments) List(ctx context.Context) (*List[Segment], error) {
+	return do[List[Segment]](ctx, r.c, http.MethodGet, "/v1/segments", nil, nil)
+}
+
+// Get returns a segment.
+func (r *Segments) Get(ctx context.Context, segmentID string) (*Segment, error) {
+	return do[Segment](ctx, r.c, http.MethodGet, "/v1/segments/"+pathID(segmentID), nil, nil)
+}
+
+// Update renames a segment.
+func (r *Segments) Update(ctx context.Context, segmentID string, params *SegmentParams) (*Segment, error) {
+	return do[Segment](ctx, r.c, http.MethodPatch, "/v1/segments/"+pathID(segmentID), nil, params)
+}
+
+// Delete deletes a segment; its contacts stay.
+func (r *Segments) Delete(ctx context.Context, segmentID string) error {
+	_, err := r.c.request(ctx, http.MethodDelete, "/v1/segments/"+pathID(segmentID), nil, nil, "", nil)
+	return err
+}
+
+// ListContacts returns a segment's contacts, newest first. params may be nil.
+func (r *Segments) ListContacts(ctx context.Context, segmentID string, params *ListParams) (*List[Contact], error) {
+	return do[List[Contact]](ctx, r.c, http.MethodGet, "/v1/segments/"+pathID(segmentID)+"/contacts", listQuery(params), nil)
+}
+
+// Topics manages the kinds of email contacts subscribe to or leave.
+type Topics struct{ c *Client }
+
+// Create creates a topic. Its DefaultSubscription cannot change later.
+func (r *Topics) Create(ctx context.Context, params *CreateTopicParams) (*Topic, error) {
+	return do[Topic](ctx, r.c, http.MethodPost, "/v1/topics", nil, params)
+}
+
+// List returns every topic.
+func (r *Topics) List(ctx context.Context) (*List[Topic], error) {
+	return do[List[Topic]](ctx, r.c, http.MethodGet, "/v1/topics", nil, nil)
+}
+
+// Get returns a topic.
+func (r *Topics) Get(ctx context.Context, topicID string) (*Topic, error) {
+	return do[Topic](ctx, r.c, http.MethodGet, "/v1/topics/"+pathID(topicID), nil, nil)
+}
+
+// Update changes a topic's name, description or visibility.
+func (r *Topics) Update(ctx context.Context, topicID string, params *UpdateTopicParams) (*Topic, error) {
+	return do[Topic](ctx, r.c, http.MethodPatch, "/v1/topics/"+pathID(topicID), nil, params)
+}
+
+// Delete deletes a topic.
+func (r *Topics) Delete(ctx context.Context, topicID string) error {
+	_, err := r.c.request(ctx, http.MethodDelete, "/v1/topics/"+pathID(topicID), nil, nil, "", nil)
+	return err
+}
+
+// Broadcasts sends marketing email to a segment (https://postilon.com/docs/broadcasts).
+type Broadcasts struct{ c *Client }
+
+func broadcastPath(broadcastID string) string { return "/v1/broadcasts/" + pathID(broadcastID) }
+
+// Create saves a draft; with params.Send, it sends or schedules it too.
+func (r *Broadcasts) Create(ctx context.Context, params *CreateBroadcastParams) (*Broadcast, error) {
+	return do[Broadcast](ctx, r.c, http.MethodPost, "/v1/broadcasts", nil, params)
+}
+
+// List returns broadcasts without their content, newest first. params may be nil.
+func (r *Broadcasts) List(ctx context.Context, params *ListParams) (*List[Broadcast], error) {
+	return do[List[Broadcast]](ctx, r.c, http.MethodGet, "/v1/broadcasts", listQuery(params), nil)
+}
+
+// Get returns a broadcast, with Stats once sent.
+func (r *Broadcasts) Get(ctx context.Context, broadcastID string) (*Broadcast, error) {
+	return do[Broadcast](ctx, r.c, http.MethodGet, broadcastPath(broadcastID), nil, nil)
+}
+
+// Update changes a draft or scheduled broadcast.
+func (r *Broadcasts) Update(ctx context.Context, broadcastID string, params *UpdateBroadcastParams) (*Broadcast, error) {
+	return do[Broadcast](ctx, r.c, http.MethodPatch, broadcastPath(broadcastID), nil, params)
+}
+
+// Delete deletes a draft, scheduled or canceled broadcast.
+func (r *Broadcasts) Delete(ctx context.Context, broadcastID string) error {
+	_, err := r.c.request(ctx, http.MethodDelete, broadcastPath(broadcastID), nil, nil, "", nil)
+	return err
+}
+
+// Send sends a broadcast now, or at params.ScheduledAt (up to 30 days ahead). params may be nil.
+func (r *Broadcasts) Send(ctx context.Context, broadcastID string, params *SendBroadcastParams) (*Broadcast, error) {
+	var body any
+	if params != nil {
+		body = params
+	}
+	return do[Broadcast](ctx, r.c, http.MethodPost, broadcastPath(broadcastID)+"/send", nil, body)
+}
+
+// Cancel stops a scheduled broadcast, or the emails of a sent one still waiting to go out.
+func (r *Broadcasts) Cancel(ctx context.Context, broadcastID string) (*CancelBroadcastResponse, error) {
+	return do[CancelBroadcastResponse](ctx, r.c, http.MethodPost, broadcastPath(broadcastID)+"/cancel", nil, nil)
+}
+
+// Duplicate copies a broadcast into a new draft.
+func (r *Broadcasts) Duplicate(ctx context.Context, broadcastID string) (*Broadcast, error) {
+	return do[Broadcast](ctx, r.c, http.MethodPost, broadcastPath(broadcastID)+"/duplicate", nil, nil)
+}
+
+// Test sends the broadcast as it stands to up to 5 addresses, with [Test] before the subject.
+func (r *Broadcasts) Test(ctx context.Context, broadcastID string, params *TestBroadcastParams) (*TestBroadcastResponse, error) {
+	return do[TestBroadcastResponse](ctx, r.c, http.MethodPost, broadcastPath(broadcastID)+"/test", nil, params)
+}
+
+// ListRecipients returns the broadcast's emails and their status. params may be nil.
+func (r *Broadcasts) ListRecipients(ctx context.Context, broadcastID string, params *ListBroadcastRecipientsParams) (*List[BroadcastRecipient], error) {
+	var q url.Values
+	if params != nil {
+		q = pageQuery(url.Values{}, params.Limit, params.Offset)
+		if params.Status != "" {
+			q.Set("status", params.Status)
+		}
+	}
+	return do[List[BroadcastRecipient]](ctx, r.c, http.MethodGet, broadcastPath(broadcastID)+"/recipients", q, nil)
+}
+
+// Automations sends marketing email when something happens to a contact
+// (https://postilon.com/docs/automations).
+type Automations struct{ c *Client }
+
+func automationPath(automationID string) string { return "/v1/automations/" + pathID(automationID) }
+
+// Create saves a draft; with params.Status "active", it activates it too.
+func (r *Automations) Create(ctx context.Context, params *CreateAutomationParams) (*Automation, error) {
+	return do[Automation](ctx, r.c, http.MethodPost, "/v1/automations", nil, params)
+}
+
+// List returns automations without their step content, newest first. params may be nil.
+func (r *Automations) List(ctx context.Context, params *ListAutomationsParams) (*List[Automation], error) {
+	var q url.Values
+	if params != nil {
+		q = pageQuery(url.Values{}, params.Limit, params.Offset)
+		if params.Status != "" {
+			q.Set("status", params.Status)
+		}
+	}
+	return do[List[Automation]](ctx, r.c, http.MethodGet, "/v1/automations", q, nil)
+}
+
+// Get returns an automation with the stats of its runs and emails.
+func (r *Automations) Get(ctx context.Context, automationID string) (*Automation, error) {
+	return do[Automation](ctx, r.c, http.MethodGet, automationPath(automationID), nil, nil)
+}
+
+// Update changes a draft or paused automation; of an active one, only the name.
+func (r *Automations) Update(ctx context.Context, automationID string, params *UpdateAutomationParams) (*Automation, error) {
+	return do[Automation](ctx, r.c, http.MethodPatch, automationPath(automationID), nil, params)
+}
+
+// Delete deletes an automation and its runs.
+func (r *Automations) Delete(ctx context.Context, automationID string) error {
+	_, err := r.c.request(ctx, http.MethodDelete, automationPath(automationID), nil, nil, "", nil)
+	return err
+}
+
+// Activate checks an automation and turns it on.
+func (r *Automations) Activate(ctx context.Context, automationID string) (*Automation, error) {
+	return do[Automation](ctx, r.c, http.MethodPost, automationPath(automationID)+"/activate", nil, nil)
+}
+
+// Pause stops new runs; runs in progress wait at their step until it is active again.
+func (r *Automations) Pause(ctx context.Context, automationID string) (*Automation, error) {
+	return do[Automation](ctx, r.c, http.MethodPost, automationPath(automationID)+"/pause", nil, nil)
+}
+
+// ListRuns returns an automation's runs, newest first. params may be nil.
+func (r *Automations) ListRuns(ctx context.Context, automationID string, params *ListAutomationRunsParams) (*List[AutomationRun], error) {
+	var q url.Values
+	if params != nil {
+		q = pageQuery(url.Values{}, params.Limit, params.Offset)
+		if len(params.Status) > 0 {
+			q.Set("status", strings.Join(params.Status, ","))
+		}
+	}
+	return do[List[AutomationRun]](ctx, r.c, http.MethodGet, automationPath(automationID)+"/runs", q, nil)
+}
+
+// GetRun returns one run, with the steps it went through.
+func (r *Automations) GetRun(ctx context.Context, automationID, runID string) (*AutomationRun, error) {
+	return do[AutomationRun](ctx, r.c, http.MethodGet, automationPath(automationID)+"/runs/"+pathID(runID), nil, nil)
+}
+
+// CancelRun cancels a running or quota_exceeded run.
+func (r *Automations) CancelRun(ctx context.Context, automationID, runID string) (*AutomationRun, error) {
+	return do[AutomationRun](ctx, r.c, http.MethodPost, automationPath(automationID)+"/runs/"+pathID(runID)+"/cancel", nil, nil)
+}
+
+// Events sends and manages the custom events automations start on. An event is named by its ID
+// or its name.
+type Events struct{ c *Client }
+
+// Send sends a custom event for a contact, starting a run of every active automation it triggers.
+// Set params.IdempotencyKey so a retry starts nothing more.
+func (r *Events) Send(ctx context.Context, params *SendEventParams) (*SendEventResponse, error) {
+	out := new(SendEventResponse)
+	if _, err := r.c.request(ctx, http.MethodPost, "/v1/events/send", nil, params, params.IdempotencyKey, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Create adds an event, with an optional schema its payloads must match.
+func (r *Events) Create(ctx context.Context, params *CreateEventParams) (*CustomEvent, error) {
+	return do[CustomEvent](ctx, r.c, http.MethodPost, "/v1/events", nil, params)
+}
+
+// List returns every event, with how often it was received.
+func (r *Events) List(ctx context.Context) (*List[CustomEvent], error) {
+	return do[List[CustomEvent]](ctx, r.c, http.MethodGet, "/v1/events", nil, nil)
+}
+
+// Get returns an event by ID or name.
+func (r *Events) Get(ctx context.Context, event string) (*CustomEvent, error) {
+	return do[CustomEvent](ctx, r.c, http.MethodGet, "/v1/events/"+pathID(event), nil, nil)
+}
+
+// Update replaces an event's schema.
+func (r *Events) Update(ctx context.Context, event string, params *UpdateEventParams) (*CustomEvent, error) {
+	return do[CustomEvent](ctx, r.c, http.MethodPatch, "/v1/events/"+pathID(event), nil, params)
+}
+
+// Delete deletes an event.
+func (r *Events) Delete(ctx context.Context, event string) error {
+	_, err := r.c.request(ctx, http.MethodDelete, "/v1/events/"+pathID(event), nil, nil, "", nil)
+	return err
+}
+
+// Marketing reports the Marketing plan's usage and holds the broadcasts' settings.
+type Marketing struct{ c *Client }
+
+// Usage returns contacts, segments and marketing emails this month against the plan.
+func (r *Marketing) Usage(ctx context.Context) (*MarketingUsage, error) {
+	return do[MarketingUsage](ctx, r.c, http.MethodGet, "/v1/marketing/usage", nil, nil)
+}
+
+// GetSettings returns the postal address every broadcast shows.
+func (r *Marketing) GetSettings(ctx context.Context) (*MarketingSettings, error) {
+	return do[MarketingSettings](ctx, r.c, http.MethodGet, "/v1/marketing/settings", nil, nil)
+}
+
+// UpdateSettings sets the postal address every broadcast shows.
+func (r *Marketing) UpdateSettings(ctx context.Context, params *MarketingSettings) (*MarketingSettings, error) {
+	return do[MarketingSettings](ctx, r.c, http.MethodPut, "/v1/marketing/settings", nil, params)
+}
+
+// Analytics counts the workspace's emails per day.
+type Analytics struct{ c *Client }
+
+// Get returns the counts over the last 30 days, or the range and filters of params, which may be nil.
+func (r *Analytics) Get(ctx context.Context, params *AnalyticsParams) (*AnalyticsReport, error) {
+	var q url.Values
+	if params != nil {
+		q = url.Values{}
+		if params.Days != 0 {
+			q.Set("days", strconv.Itoa(params.Days))
+		}
+		for name, v := range map[string]string{"from": params.From, "to": params.To, "tz": params.TZ,
+			"status": params.Status, "source": params.Source, "stream": params.Stream, "domain": params.Domain} {
+			if v != "" {
+				q.Set(name, v)
+			}
+		}
+	}
+	return do[AnalyticsReport](ctx, r.c, http.MethodGet, "/v1/analytics", q, nil)
 }

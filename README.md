@@ -1,6 +1,6 @@
 # postilon-go
 
-Go client for the [Postilon](https://postilon.com) transactional email API. Standard library only, Go 1.22 or later.
+Go client for the [Postilon](https://postilon.com) email API: transactional email, inboxes, and marketing email to your Audience. Standard library only, Go 1.22 or later.
 
 Full API documentation: [postilon.com/docs](https://postilon.com/docs). Package reference: [pkg.go.dev/github.com/postilon/postilon-go](https://pkg.go.dev/github.com/postilon/postilon-go).
 
@@ -38,13 +38,23 @@ Every method takes a `context.Context` first and returns the decoded response. `
 | Field | Methods |
 | --- | --- |
 | `client.Emails` | `Send`, `SendBatch` (up to 100, all or nothing), `Get`, `List`, `Cancel` (a queued or scheduled email) |
-| `client.Domains` | `Create`, `List`, `Get`, `Verify` (check DNS now), `Update` (tracking, inbound), `Delete` |
+| `client.Domains` | `Create`, `List`, `Get`, `Verify` (check DNS now), `Update` (tracking, inbound), `Delete`, `GetTracking`, `SetTracking`, `VerifyTracking`, `DeleteTracking` (a custom tracking subdomain) |
 | `client.Templates` | `Create`, `List`, `Get`, `Update`, `Delete` |
 | `client.Files` | `Upload`, `List`, `Delete` |
 | `client.Suppressions` | `List`, `Create` (in every stream, or one), `Delete` |
 | `client.Streams` | `List`, `Create`, `Get`, `Update` (the description), `Delete` |
 | `client.Webhooks` | `Create`, `List`, `Get`, `Update`, `Delete`, `Test`, `ListEventTypes`, `ListDeliveries`, `ReplayDelivery`, `VerifySignature` |
 | `client.Inbound` | `List`, `Get`, `Attachment`, `Raw` |
+| `client.Inboxes` | `Create`, `List`, `Get`, `Update`, `Delete`, `SendEmail`, `ListThreads`, `SearchThreads`, `GetThread`, `UpdateThread`, `DeleteThread`, `ListThreadEmails`, `GetThreadEmail`, `Reply`, `AddThreadLabels`, `SetThreadLabels`, `RemoveThreadLabel`, `CreateLabel`, `ListLabels`, `UpdateLabel`, `DeleteLabel` |
+| `client.Contacts` | `Create`, `List`, `Get`, `Update`, `Delete` (by ID or email address), `ListSegments`, `AddToSegment`, `RemoveFromSegment`, `ListTopics`, `UpdateTopics`, `Import` (a CSV), `ListImports`, `GetImport` |
+| `client.ContactProperties` | `Create`, `List`, `Get`, `Update` (the fallback value), `Delete` |
+| `client.Segments` | `Create`, `List`, `Get`, `Update`, `Delete`, `ListContacts` |
+| `client.Topics` | `Create`, `List`, `Get`, `Update`, `Delete` |
+| `client.Broadcasts` | `Create`, `List`, `Get`, `Update`, `Delete`, `Send` (now or scheduled), `Cancel`, `Duplicate`, `Test`, `ListRecipients` |
+| `client.Automations` | `Create`, `List`, `Get`, `Update`, `Delete`, `Activate`, `Pause`, `ListRuns`, `GetRun`, `CancelRun` |
+| `client.Events` | `Send`, `Create`, `List`, `Get`, `Update` (the schema), `Delete` |
+| `client.Marketing` | `Usage`, `GetSettings`, `UpdateSettings` (the postal address broadcasts show) |
+| `client.Analytics` | `Get` (emails per day, rates, sender domains and bounces) |
 
 Optional fields of an update are pointers, so that `false` and `""` can be sent: use `postilon.Bool` and `postilon.String`.
 
@@ -105,7 +115,7 @@ A workspace can make 100 requests per second; use `Emails.SendBatch` for many em
 
 ## Pagination
 
-Lists return a `*postilon.List[T]` with `Data`, `Count`, `Total` and `HasMore`, and take `Limit` (default 100, at most 1000) and `Offset`, newest first. The params may be `nil`.
+Lists return a `*postilon.List[T]` with `Data`, `Count`, `Total` and `HasMore`, and take `Limit` (default 100, at most 1000) and `Offset`, newest first. The params may be `nil`. Threads default to 50 (at most 100). Lists that stay small, such as segments, topics, contact properties, events, imports, inboxes and labels, return everything and take no params.
 
 ```go
 params := &postilon.ListEmailsParams{Status: "bounced", Limit: 100}
@@ -159,10 +169,89 @@ Turn on inbound for a verified domain (or a subdomain of it), and add the MX rec
 domain, err := client.Domains.Update(ctx, "dom_…", &postilon.UpdateDomainParams{
 	InboundDomain: postilon.String("reply.acme.com"),
 })
-// domain.InboundRecord: MX reply.acme.com inbound.postilon.com, priority 10
+// domain.InboundRecord: MX reply.acme.com inbound-smtp.us-east-1.amazonaws.com, priority 10
 ```
 
 Each message then reaches your webhooks as `email.received`, with its text and HTML (up to 256 KB), attachment list, SPF, DKIM and DMARC results and a `Spam` flag. Read received email with `client.Inbound.List`, `Get`, `Attachment(ctx, id, index)` and `Raw(ctx, id)`; the last two return `[]byte` (`net/mail.ReadMessage` parses the raw message). `InboundDomain: postilon.String("")` turns inbound off. See [Inbound email](https://postilon.com/docs/inbound).
+
+## Contacts and broadcasts
+
+Your [Audience](https://postilon.com/docs/audience) holds one contact per address, with properties, segments and topics. Get, change or delete a contact by its ID or its address:
+
+```go
+contact, err := client.Contacts.Create(ctx, &postilon.CreateContactParams{
+	Email:      "jane@example.com",
+	FirstName:  "Jane",
+	Properties: map[string]any{"plan": "pro"},
+	Segments:   []postilon.SegmentRef{{ID: "seg_…"}},
+})
+
+_, err = client.Contacts.Update(ctx, "jane@example.com", &postilon.UpdateContactParams{
+	Unsubscribed: postilon.Bool(true),
+})
+```
+
+`client.Contacts.Import` imports a CSV (`Content` is the file's bytes), all or nothing. A [broadcast](https://postilon.com/docs/broadcasts) is saved as a draft; test it, then send it now or schedule it:
+
+```go
+b, err := client.Broadcasts.Create(ctx, &postilon.CreateBroadcastParams{
+	Name:      "December news",
+	From:      "Acme <news@acme.com>",
+	Subject:   `What is new, {{ contact.first_name | "friend" }}`,
+	SegmentID: "seg_…",
+	HTML:      `<p>Hi</p><p><a href="{{ unsubscribe_url }}">Unsubscribe</a></p>`,
+})
+_, err = client.Broadcasts.Test(ctx, b.ID, &postilon.TestBroadcastParams{To: []string{"you@acme.com"}})
+
+at := time.Date(2026, 12, 24, 9, 0, 0, 0, time.Local)
+b, err = client.Broadcasts.Send(ctx, b.ID, &postilon.SendBroadcastParams{ScheduledAt: &at}) // nil sends now
+```
+
+A scheduled broadcast that the plan no longer allows when its time comes goes back to draft with `StatusReason` set (`card_required`, `contacts_over_limit` or `marketing_limit_reached`). `client.Marketing.Usage` reports where the workspace stands.
+
+## Events and automations
+
+An [automation](https://postilon.com/docs/automations) sends marketing email when its trigger fires. Send a custom event when something happens in your app, with an idempotency key built from your own record:
+
+```go
+res, err := client.Events.Send(ctx, &postilon.SendEventParams{
+	Event:          "user.created",
+	Email:          "jane@example.com", // or ContactID
+	Payload:        map[string]any{"plan": "pro"},
+	IdempotencyKey: "signup-usr_123",
+})
+// res.RunsStarted: the runs it started
+```
+
+Steps take their `Config` as JSON, such as ``json.RawMessage(`{"duration": "3 days"}`)`` for a `delay`.
+
+## Inboxes
+
+An [inbox](https://postilon.com/docs/inboxes) keeps the mail to one address on an inbound domain in threads. Name it by its ID or its address:
+
+```go
+inbox := "support@reply.acme.com"
+threads, err := client.Inboxes.ListThreads(ctx, inbox, &postilon.ListThreadsParams{Read: postilon.Bool(false)})
+for _, thread := range threads.Data {
+	emails, err := client.Inboxes.ListThreadEmails(ctx, inbox, thread.ID)
+	if err != nil {
+		return err
+	}
+	last := emails.Data[len(emails.Data)-1]
+	_, err = client.Inboxes.Reply(ctx, inbox, thread.ID, last.ID, &postilon.ReplyParams{
+		Text:           "Thanks, we are on it.",
+		IdempotencyKey: "reply-" + last.ID,
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := client.Inboxes.UpdateThread(ctx, inbox, thread.ID, &postilon.UpdateThreadParams{Folder: "archive"}); err != nil {
+		return err
+	}
+}
+```
+
+`client.Inboxes.SendEmail` starts a new thread. Sending from an inbox needs a live key and costs one credit per recipient.
 
 ## License
 

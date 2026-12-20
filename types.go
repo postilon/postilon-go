@@ -72,6 +72,8 @@ type SendEmailParams struct {
 	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
 	// Stream is the sending stream; empty means the API key's stream, else transactional.
 	Stream string `json:"stream,omitempty"`
+	// StoreContent set to false deletes the content right after sending instead of after 30 days.
+	StoreContent *bool `json:"store_content,omitempty"`
 
 	// IdempotencyKey is sent as the Idempotency-Key header, not in the body. A retry with the
 	// same key and body returns the original response instead of sending again; the same key
@@ -153,7 +155,8 @@ type EmailEvent struct {
 	OccurredAt time.Time         `json:"occurred_at"`
 }
 
-// Email is a sent email. Its content is deleted 30 days after it was created;
+// Email is a sent email. Its content is deleted 30 days after it was created, or right after
+// sending with StoreContent false;
 // ContentPurgedAt then says when.
 type Email struct {
 	ID          string            `json:"id"`
@@ -190,6 +193,8 @@ type Email struct {
 	DeliveredAt     *time.Time   `json:"delivered_at,omitempty"`
 	CreatedAt       time.Time    `json:"created_at"`
 	ContentPurgedAt *time.Time   `json:"content_purged_at,omitempty"`
+	// MessageID is the Message-ID header recipients see, once sent.
+	MessageID string `json:"message_id,omitempty"`
 }
 
 // Domains
@@ -226,8 +231,11 @@ type Domain struct {
 	// InboundRecord is the MX record the inbound domain needs; set on a single domain while
 	// inbound is on.
 	InboundRecord *DNSRecord `json:"inbound_record,omitempty"`
-	VerifiedAt    *time.Time `json:"verified_at,omitempty"`
-	CreatedAt     time.Time  `json:"created_at"`
+	// DNSProvider is who hosts the domain's DNS, such as Cloudflare or Route 53, detected from its
+	// NS records (Other when not recognized); empty until detected.
+	DNSProvider string     `json:"dns_provider"`
+	VerifiedAt  *time.Time `json:"verified_at,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
 }
 
 // CreateDomainParams is the body of POST /v1/domains.
@@ -260,6 +268,28 @@ type DNSVerification struct {
 	InboundMXFoundInDNS *bool `json:"inbound_mx_found_in_dns,omitempty"`
 	// Mode is verified or pending_dns_propagation.
 	Mode string `json:"mode"`
+}
+
+// TrackingDomain is a domain's custom tracking subdomain, such as links.acme.com. Hostname is
+// empty when the domain has none.
+type TrackingDomain struct {
+	DomainID string `json:"domain_id"`
+	Hostname string `json:"hostname"`
+	// Status is pending, active or failed. Until it is active, tracking uses track.postilon.com.
+	Status    string     `json:"status"`
+	Error     string     `json:"error,omitempty"`
+	CheckedAt *time.Time `json:"checked_at"`
+	CreatedAt time.Time  `json:"created_at"`
+	// Record is the CNAME to add at the DNS provider, without a proxy.
+	Record *DNSRecord `json:"record,omitempty"`
+	// Available is false while Postilon cannot set up tracking subdomains.
+	Available bool `json:"available"`
+}
+
+// SetTrackingDomainParams is the body of PUT /v1/domains/{id}/tracking.
+type SetTrackingDomainParams struct {
+	// Subdomain is one label, such as links for links.acme.com.
+	Subdomain string `json:"subdomain"`
 }
 
 // Templates
@@ -307,13 +337,14 @@ type UploadFileParams struct {
 
 // File is an uploaded attachment, to send as Attachment{FileID: file.ID}.
 type File struct {
-	ID          string    `json:"id"`
-	WorkspaceID string    `json:"workspace_id"`
-	Filename    string    `json:"filename"`
-	ContentType string    `json:"content_type"`
-	SizeBytes   int       `json:"size_bytes"`
-	ExpiresAt   time.Time `json:"expires_at"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID          string `json:"id"`
+	WorkspaceID string `json:"workspace_id"`
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type"`
+	SizeBytes   int    `json:"size_bytes"`
+	// Deprecated: files do not expire; they stay until deleted.
+	ExpiresAt time.Time `json:"expires_at"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // Suppressions
@@ -388,18 +419,20 @@ type InboundEmail struct {
 	DomainID     string `json:"domain_id"`
 	EnvelopeFrom string `json:"envelope_from"`
 	// Recipient is the address it was delivered to.
-	Recipient  string   `json:"recipient"`
-	RemoteIP   string   `json:"remote_ip"`
-	From       string   `json:"from"`
-	To         []string `json:"to"`
-	Cc         []string `json:"cc"`
-	ReplyTo    string   `json:"reply_to"`
-	Subject    string   `json:"subject"`
-	MessageID  string   `json:"message_id"`
-	InReplyTo  string   `json:"in_reply_to"`
-	References string   `json:"references"`
-	Text       string   `json:"text"`
-	HTML       string   `json:"html"`
+	Recipient string   `json:"recipient"`
+	RemoteIP  string   `json:"remote_ip"`
+	From      string   `json:"from"`
+	To        []string `json:"to"`
+	Cc        []string `json:"cc"`
+	ReplyTo   string   `json:"reply_to"`
+	Subject   string   `json:"subject"`
+	MessageID string   `json:"message_id"`
+	InReplyTo string   `json:"in_reply_to"`
+	// InReplyToEmailID is your email this one answers, when Postilon sent it.
+	InReplyToEmailID string `json:"in_reply_to_email_id,omitempty"`
+	References       string `json:"references"`
+	Text             string `json:"text"`
+	HTML             string `json:"html"`
 	// Headers is only set by Inbound.Get.
 	Headers     map[string][]string `json:"headers,omitempty"`
 	Attachments []InboundAttachment `json:"attachments"`
@@ -518,6 +551,8 @@ type InboundEventData struct {
 	Subject   string   `json:"subject"`
 	MessageID string   `json:"message_id"`
 	InReplyTo string   `json:"in_reply_to"`
+	// InReplyToEmailID is your email this one answers, when Postilon sent it.
+	InReplyToEmailID string `json:"in_reply_to_email_id,omitempty"`
 	// Text and HTML are empty, with BodyTruncated, when together they exceed 256 KB.
 	Text          string              `json:"text"`
 	HTML          string              `json:"html"`
@@ -539,4 +574,735 @@ type InboundAuth struct {
 type TestEventData struct {
 	Message string `json:"message"`
 	Status  string `json:"status"`
+}
+
+// Inboxes
+
+// Inbox is an address on an inbound domain whose mail is kept in threads.
+type Inbox struct {
+	Object       string `json:"object"`
+	ID           string `json:"id"`
+	DomainID     string `json:"domain_id"`
+	EmailAddress string `json:"email_address"`
+	Name         string `json:"name"`
+	// FromName is the name recipients see on email the inbox sends.
+	FromName string `json:"from_name"`
+	// Receiving is false when the address is no longer on the domain's inbound domain.
+	Receiving bool `json:"receiving"`
+	// Unread is the number of threads in the inbox folder with an unread message.
+	Unread       int        `json:"unread"`
+	LastReceived *time.Time `json:"last_received"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+}
+
+// CreateInboxParams is the body of POST /v1/inboxes.
+type CreateInboxParams struct {
+	// EmailAddress must be on one of the workspace's inbound domains.
+	EmailAddress string `json:"email_address"`
+	// Name defaults to the address.
+	Name     string `json:"name,omitempty"`
+	FromName string `json:"from_name,omitempty"`
+}
+
+// UpdateInboxParams changes an inbox. Nil fields are left as they are; "" removes FromName.
+type UpdateInboxParams struct {
+	Name     *string `json:"name,omitempty"`
+	FromName *string `json:"from_name,omitempty"`
+}
+
+// InboxLabel sorts an inbox's threads.
+type InboxLabel struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Color is #RRGGBB.
+	Color     string    `json:"color"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// CreateLabelParams is the body of POST /v1/inboxes/{inbox_id}/labels.
+type CreateLabelParams struct {
+	Name string `json:"name"`
+	// Color is #RRGGBB, picked for you when empty.
+	Color string `json:"color,omitempty"`
+}
+
+// UpdateLabelParams changes a label. Nil fields are left as they are.
+type UpdateLabelParams struct {
+	Name  *string `json:"name,omitempty"`
+	Color *string `json:"color,omitempty"`
+}
+
+// InboxThread is a conversation in an inbox. From, To, HasAttachment, Snippet and ReceivedAt come
+// from its latest message.
+type InboxThread struct {
+	Object  string `json:"object"`
+	ID      string `json:"id"`
+	InboxID string `json:"inbox_id"`
+	Subject string `json:"subject"`
+	// Folder is inbox, sent, archive, spam or trash.
+	Folder        string       `json:"folder"`
+	Labels        []InboxLabel `json:"labels"`
+	Read          bool         `json:"read"`
+	From          string       `json:"from"`
+	To            []string     `json:"to"`
+	EmailCount    int          `json:"email_count"`
+	UnreadCount   int          `json:"unread_count"`
+	HasAttachment bool         `json:"has_attachment"`
+	Snippet       string       `json:"snippet"`
+	ReceivedAt    time.Time    `json:"received_at"`
+	CreatedAt     time.Time    `json:"created_at"`
+}
+
+// ListThreadsParams filters GET /v1/inboxes/{inbox_id}/threads. Limit defaults to 50 (at most 100).
+type ListThreadsParams struct {
+	Limit  int
+	Offset int
+	// Folders are inbox, sent, archive, spam or trash; empty means inbox, or inbox, archive and
+	// sent with Labels.
+	Folders []string
+	// Labels keeps threads with any of these labels (lbl_…).
+	Labels []string
+	// Read keeps read (true) or unread (false) threads.
+	Read *bool
+	Q    string
+}
+
+// UpdateThreadParams changes a thread. Nil and empty fields are left as they are.
+type UpdateThreadParams struct {
+	Read *bool `json:"read,omitempty"`
+	// Folder is inbox, archive, spam or trash.
+	Folder string `json:"folder,omitempty"`
+}
+
+// InboxAttachment describes an attachment of a thread's message. Download a received one with
+// Inbound.Attachment(ctx, message ID, Index).
+type InboxAttachment struct {
+	Index       int    `json:"index"`
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type"`
+	Size        int    `json:"size,omitempty"`
+}
+
+// InboxMessage is a message of a thread: received (inb_…) or sent by the inbox (msg_…).
+type InboxMessage struct {
+	ID       string `json:"id"`
+	ThreadID string `json:"thread_id"`
+	// Direction is inbound or outbound.
+	Direction   string            `json:"direction"`
+	From        string            `json:"from"`
+	To          []string          `json:"to"`
+	Cc          []string          `json:"cc"`
+	Bcc         []string          `json:"bcc"`
+	ReplyTo     []string          `json:"reply_to"`
+	Subject     string            `json:"subject"`
+	MessageID   string            `json:"message_id"`
+	HTML        string            `json:"html"`
+	Text        string            `json:"text"`
+	Attachments []InboxAttachment `json:"attachments"`
+	Read        bool              `json:"read"`
+	// Status is a sent message's delivery status, such as delivered.
+	Status          string     `json:"status,omitempty"`
+	ContentPurgedAt *time.Time `json:"content_purged_at,omitempty"`
+	ReceivedAt      time.Time  `json:"received_at"`
+}
+
+// SendInboxEmailParams is the body of POST /v1/inboxes/{inbox_id}/emails.
+type SendInboxEmailParams struct {
+	To          []string     `json:"to"`
+	Cc          []string     `json:"cc,omitempty"`
+	Bcc         []string     `json:"bcc,omitempty"`
+	Subject     string       `json:"subject"`
+	HTML        string       `json:"html,omitempty"`
+	Text        string       `json:"text,omitempty"`
+	Attachments []Attachment `json:"attachments,omitempty"`
+
+	// IdempotencyKey is sent as the Idempotency-Key header, as for SendEmailParams.
+	IdempotencyKey string `json:"-"`
+}
+
+// ReplyParams is the body of POST …/threads/{thread_id}/emails/{email_id}/reply. The subject
+// defaults to Re: and the thread's.
+type ReplyParams struct {
+	Subject string   `json:"subject,omitempty"`
+	HTML    string   `json:"html,omitempty"`
+	Text    string   `json:"text,omitempty"`
+	Cc      []string `json:"cc,omitempty"`
+	Bcc     []string `json:"bcc,omitempty"`
+	// ReplyAll also copies the message's other recipients.
+	ReplyAll    bool         `json:"reply_all,omitempty"`
+	Attachments []Attachment `json:"attachments,omitempty"`
+
+	// IdempotencyKey is sent as the Idempotency-Key header, as for SendEmailParams.
+	IdempotencyKey string `json:"-"`
+}
+
+// InboxEmailResponse is the answer to Inboxes.SendEmail and Inboxes.Reply.
+type InboxEmailResponse struct {
+	SendEmailResponse
+	ThreadID string `json:"thread_id"`
+}
+
+// Audience
+
+// Contact is one email address in the Audience.
+type Contact struct {
+	ID        string `json:"id"`
+	Email     string `json:"email"`
+	FirstName string `json:"first_name"`
+	LastName  string `json:"last_name"`
+	// Unsubscribed stops every broadcast to the contact.
+	Unsubscribed bool           `json:"unsubscribed"`
+	Properties   map[string]any `json:"properties"`
+	CreatedAt    time.Time      `json:"created_at"`
+	UpdatedAt    time.Time      `json:"updated_at"`
+}
+
+// SegmentRef names a segment to add a contact to.
+type SegmentRef struct {
+	ID string `json:"id"`
+}
+
+// TopicSubscription is a contact's choice for a topic.
+type TopicSubscription struct {
+	ID string `json:"id"`
+	// Subscription is opt_in or opt_out.
+	Subscription string `json:"subscription"`
+}
+
+// CreateContactParams is the body of POST /v1/contacts.
+type CreateContactParams struct {
+	Email        string `json:"email"`
+	FirstName    string `json:"first_name,omitempty"`
+	LastName     string `json:"last_name,omitempty"`
+	Unsubscribed bool   `json:"unsubscribed,omitempty"`
+	// Properties are values of the workspace's contact properties, such as {"plan": "pro"}.
+	Properties map[string]any      `json:"properties,omitempty"`
+	Segments   []SegmentRef        `json:"segments,omitempty"`
+	Topics     []TopicSubscription `json:"topics,omitempty"`
+}
+
+// UpdateContactParams changes a contact. Nil and empty fields are left as they are.
+type UpdateContactParams struct {
+	FirstName    *string `json:"first_name,omitempty"`
+	LastName     *string `json:"last_name,omitempty"`
+	Unsubscribed *bool   `json:"unsubscribed,omitempty"`
+	// Properties are merged into the contact's; a nil value removes one.
+	Properties map[string]any      `json:"properties,omitempty"`
+	Segments   []SegmentRef        `json:"segments,omitempty"`
+	Topics     []TopicSubscription `json:"topics,omitempty"`
+}
+
+// ListContactsParams filters GET /v1/contacts.
+type ListContactsParams struct {
+	Limit  int
+	Offset int
+	// Q searches the address and names.
+	Q string
+	// SegmentID keeps one segment's contacts.
+	SegmentID string
+}
+
+// ContactTopic is a contact's subscription to a topic: its own choice, else the topic's default.
+type ContactTopic struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Description  string `json:"description"`
+	Subscription string `json:"subscription"`
+}
+
+// ImportColumnMap names the CSV column of each field. Properties maps a property key to a column.
+type ImportColumnMap struct {
+	Email        string            `json:"email"`
+	FirstName    string            `json:"first_name,omitempty"`
+	LastName     string            `json:"last_name,omitempty"`
+	Unsubscribed string            `json:"unsubscribed,omitempty"`
+	Properties   map[string]string `json:"properties,omitempty"`
+}
+
+// ImportContactsParams is a CSV import, sent as multipart/form-data.
+type ImportContactsParams struct {
+	// Filename defaults to contacts.csv.
+	Filename string
+	// Content is the CSV file, with a header row; up to 20 MB.
+	Content []byte
+	// ColumnMap names the columns to read. Without it, columns named email, first_name,
+	// last_name, unsubscribed or a property key are read.
+	ColumnMap *ImportColumnMap
+	// OnConflict is upsert (update existing contacts, the default) or skip.
+	OnConflict string
+	Segments   []SegmentRef
+	Topics     []TopicSubscription
+}
+
+// ContactImport is the result of a CSV import.
+type ContactImport struct {
+	ID       string `json:"id"`
+	Filename string `json:"filename"`
+	Status   string `json:"status"`
+	Rows     int    `json:"rows"`
+	Created  int    `json:"created"`
+	Updated  int    `json:"updated"`
+	// Skipped counts repeats, and existing contacts with OnConflict skip.
+	Skipped int `json:"skipped"`
+	// Invalid counts rows without a valid address or with a value of the wrong type.
+	Invalid int `json:"invalid"`
+	// Suppressed counts addresses that bounced, complained or unsubscribed.
+	Suppressed int       `json:"suppressed"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+// ContactProperty is a field contacts can carry.
+type ContactProperty struct {
+	ID  string `json:"id"`
+	Key string `json:"key"`
+	// Type is string, number or boolean.
+	Type string `json:"type"`
+	// FallbackValue is used in broadcasts when a contact has no value; nil for none.
+	FallbackValue any       `json:"fallback_value"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+// CreateContactPropertyParams is the body of POST /v1/contact-properties.
+type CreateContactPropertyParams struct {
+	// Key is 1 to 50 letters, digits or underscores.
+	Key  string `json:"key"`
+	Type string `json:"type"`
+	// FallbackValue must be of Type.
+	FallbackValue any `json:"fallback_value,omitempty"`
+}
+
+// UpdateContactPropertyParams is the body of PATCH /v1/contact-properties/{id}. A nil
+// FallbackValue removes it.
+type UpdateContactPropertyParams struct {
+	FallbackValue any `json:"fallback_value"`
+}
+
+// Segment groups contacts to choose a broadcast's recipients.
+type Segment struct {
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	ContactCount int       `json:"contact_count"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+// SegmentParams is the body of POST /v1/segments and PATCH /v1/segments/{id}.
+type SegmentParams struct {
+	Name string `json:"name"`
+}
+
+// Topic is a kind of email contacts subscribe to or leave.
+type Topic struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	// DefaultSubscription is opt_in or opt_out.
+	DefaultSubscription string `json:"default_subscription"`
+	// Visibility is public (on every contact's preference page) or private.
+	Visibility string    `json:"visibility"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+// CreateTopicParams is the body of POST /v1/topics.
+type CreateTopicParams struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	// DefaultSubscription is opt_in or opt_out; it cannot change later.
+	DefaultSubscription string `json:"default_subscription"`
+	// Visibility defaults to private.
+	Visibility string `json:"visibility,omitempty"`
+}
+
+// UpdateTopicParams changes a topic. Nil and empty fields are left as they are.
+type UpdateTopicParams struct {
+	Name        string  `json:"name,omitempty"`
+	Description *string `json:"description,omitempty"`
+	Visibility  string  `json:"visibility,omitempty"`
+}
+
+// MarketingUsage is the workspace's Marketing usage against its plan. A limit of -1 means none.
+type MarketingUsage struct {
+	Contacts      int `json:"contacts"`
+	ContactsLimit int `json:"contacts_limit"`
+	Segments      int `json:"segments"`
+	SegmentsLimit int `json:"segments_limit"`
+	Unsubscribed  int `json:"unsubscribed"`
+	Properties    int `json:"properties"`
+	Topics        int `json:"topics"`
+	// EmailsThisMonth counts broadcast and automation emails this calendar month (UTC).
+	EmailsThisMonth         int `json:"emails_this_month"`
+	EmailsLimit             int `json:"emails_limit"`
+	AutomationRunsThisMonth int `json:"automation_runs_this_month"`
+	// CardSaved is whether a card is on file, which sending marketing email needs.
+	CardSaved bool `json:"card_saved"`
+	// Plan is free or a paid plan, such as contacts_5000.
+	Plan string `json:"plan"`
+	// Available is whether marketing email can be sent at all.
+	Available bool `json:"available"`
+}
+
+// MarketingSettings holds the postal address every broadcast shows.
+type MarketingSettings struct {
+	PostalAddress string `json:"postal_address"`
+}
+
+// Broadcasts
+
+// Broadcast is a marketing email to a segment.
+type Broadcast struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	From        string `json:"from"`
+	ReplyTo     string `json:"reply_to"`
+	Subject     string `json:"subject"`
+	PreviewText string `json:"preview_text"`
+	SegmentID   string `json:"segment_id"`
+	TopicID     string `json:"topic_id"`
+	HTML        string `json:"html"`
+	Text        string `json:"text"`
+	// Design belongs to the dashboard's visual editor; null for HTML written by hand.
+	Design json.RawMessage `json:"design"`
+	// Status is draft, scheduled, sending, sent or canceled.
+	Status string `json:"status"`
+	// StatusReason says why a scheduled broadcast went back to draft unsent: card_required,
+	// contacts_over_limit or marketing_limit_reached; empty otherwise.
+	StatusReason string          `json:"status_reason"`
+	ScheduledAt  *time.Time      `json:"scheduled_at"`
+	SentAt       *time.Time      `json:"sent_at"`
+	Recipients   int             `json:"recipients"`
+	CreatedAt    time.Time       `json:"created_at"`
+	UpdatedAt    time.Time       `json:"updated_at"`
+	Stats        *BroadcastStats `json:"stats,omitempty"`
+}
+
+// BroadcastStats counts a sent broadcast's emails by outcome.
+type BroadcastStats struct {
+	Recipients   int `json:"recipients"`
+	Delivered    int `json:"delivered"`
+	Opened       int `json:"opened"`
+	Clicked      int `json:"clicked"`
+	Bounced      int `json:"bounced"`
+	Complained   int `json:"complained"`
+	Unsubscribed int `json:"unsubscribed"`
+	Failed       int `json:"failed"`
+	Canceled     int `json:"canceled"`
+}
+
+// CreateBroadcastParams is the body of POST /v1/broadcasts. Content may use placeholders such as
+// {{ contact.first_name | "there" }}, and must link to {{ unsubscribe_url }} to be sent.
+type CreateBroadcastParams struct {
+	Name        string `json:"name,omitempty"`
+	From        string `json:"from,omitempty"`
+	ReplyTo     string `json:"reply_to,omitempty"`
+	Subject     string `json:"subject,omitempty"`
+	PreviewText string `json:"preview_text,omitempty"`
+	// SegmentID is required to send.
+	SegmentID string `json:"segment_id,omitempty"`
+	// TopicID sends only to contacts subscribed to the topic.
+	TopicID string          `json:"topic_id,omitempty"`
+	HTML    string          `json:"html,omitempty"`
+	Text    string          `json:"text,omitempty"`
+	Design  json.RawMessage `json:"design,omitempty"`
+	// Send sends the broadcast at once, or at ScheduledAt, instead of keeping a draft.
+	Send        bool       `json:"send,omitempty"`
+	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
+}
+
+// UpdateBroadcastParams changes a draft or scheduled broadcast. Nil fields are left as they are;
+// a Design of null removes it.
+type UpdateBroadcastParams struct {
+	Name        *string         `json:"name,omitempty"`
+	From        *string         `json:"from,omitempty"`
+	ReplyTo     *string         `json:"reply_to,omitempty"`
+	Subject     *string         `json:"subject,omitempty"`
+	PreviewText *string         `json:"preview_text,omitempty"`
+	SegmentID   *string         `json:"segment_id,omitempty"`
+	TopicID     *string         `json:"topic_id,omitempty"`
+	HTML        *string         `json:"html,omitempty"`
+	Text        *string         `json:"text,omitempty"`
+	Design      json.RawMessage `json:"design,omitempty"`
+}
+
+// SendBroadcastParams is the body of POST /v1/broadcasts/{id}/send.
+type SendBroadcastParams struct {
+	// ScheduledAt sends the broadcast at this time, up to 30 days ahead, instead of now.
+	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
+}
+
+// CancelBroadcastResponse is the answer to Broadcasts.Cancel.
+type CancelBroadcastResponse struct {
+	Broadcast Broadcast `json:"broadcast"`
+	// CanceledEmails counts the emails that were still waiting to go out.
+	CanceledEmails int `json:"canceled_emails"`
+}
+
+// TestBroadcastParams is the body of POST /v1/broadcasts/{id}/test.
+type TestBroadcastParams struct {
+	// To holds 1 to 5 addresses.
+	To []string `json:"to"`
+}
+
+// TestBroadcastResponse is the answer to Broadcasts.Test.
+type TestBroadcastResponse struct {
+	Sent     int      `json:"sent"`
+	EmailIDs []string `json:"email_ids"`
+}
+
+// BroadcastRecipient is one email of a broadcast.
+type BroadcastRecipient struct {
+	EmailID string     `json:"email_id"`
+	To      string     `json:"to"`
+	Status  string     `json:"status"`
+	SentAt  *time.Time `json:"sent_at"`
+}
+
+// ListBroadcastRecipientsParams filters GET /v1/broadcasts/{id}/recipients.
+type ListBroadcastRecipientsParams struct {
+	Limit  int
+	Offset int
+	// Status is an email status, such as bounced.
+	Status string
+}
+
+// Automations
+
+// AutomationTrigger is what starts an automation's runs: Type event with EventName, segment
+// with SegmentID, or property with Property.
+type AutomationTrigger struct {
+	Type      string `json:"type"`
+	EventName string `json:"event_name,omitempty"`
+	SegmentID string `json:"segment_id,omitempty"`
+	Property  string `json:"property,omitempty"`
+}
+
+// AutomationStep is one step of an automation: Type send_email, delay or condition, with its
+// Config as JSON, such as {"duration": "3 days"} for a delay.
+type AutomationStep struct {
+	Key    string          `json:"key"`
+	Type   string          `json:"type"`
+	Config json.RawMessage `json:"config"`
+}
+
+// Automation sends marketing email when its trigger fires for a contact.
+type Automation struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Status is draft, active or paused.
+	Status  string            `json:"status"`
+	Trigger AutomationTrigger `json:"trigger"`
+	// Steps have an empty Config in Automations.List.
+	Steps       []AutomationStep `json:"steps"`
+	ActivatedAt *time.Time       `json:"activated_at"`
+	CreatedAt   time.Time        `json:"created_at"`
+	UpdatedAt   time.Time        `json:"updated_at"`
+	// Stats is set by Automations.Get.
+	Stats *AutomationStats `json:"stats,omitempty"`
+}
+
+// AutomationStats counts an automation's runs by status, and the emails it sent.
+type AutomationStats struct {
+	Runs          int `json:"runs"`
+	Running       int `json:"running"`
+	Completed     int `json:"completed"`
+	Failed        int `json:"failed"`
+	Cancelled     int `json:"cancelled"`
+	Skipped       int `json:"skipped"`
+	QuotaExceeded int `json:"quota_exceeded"`
+	Emails        int `json:"emails"`
+}
+
+// CreateAutomationParams is the body of POST /v1/automations.
+type CreateAutomationParams struct {
+	Name    string             `json:"name,omitempty"`
+	Trigger *AutomationTrigger `json:"trigger,omitempty"`
+	Steps   []AutomationStep   `json:"steps,omitempty"`
+	// Status active activates the automation at once; empty keeps a draft.
+	Status string `json:"status,omitempty"`
+}
+
+// UpdateAutomationParams changes an automation. Nil and empty fields are left as they are.
+type UpdateAutomationParams struct {
+	Name    *string            `json:"name,omitempty"`
+	Trigger *AutomationTrigger `json:"trigger,omitempty"`
+	Steps   []AutomationStep   `json:"steps,omitempty"`
+}
+
+// ListAutomationsParams filters GET /v1/automations.
+type ListAutomationsParams struct {
+	Limit  int
+	Offset int
+	// Status is draft, active or paused.
+	Status string
+}
+
+// AutomationRun is one contact going through an automation's steps.
+type AutomationRun struct {
+	ID           string `json:"id"`
+	AutomationID string `json:"automation_id"`
+	ContactID    string `json:"contact_id"`
+	Email        string `json:"email"`
+	// Status is running, completed, skipped, cancelled, quota_exceeded or failed.
+	Status       string `json:"status"`
+	StatusReason string `json:"status_reason,omitempty"`
+	// CurrentStep is the key of the step the run is at.
+	CurrentStep string `json:"current_step"`
+	// Payload is the triggering event's payload.
+	Payload     map[string]any      `json:"payload"`
+	Steps       []AutomationRunStep `json:"steps"`
+	NextRunAt   *time.Time          `json:"next_run_at"`
+	StartedAt   time.Time           `json:"started_at"`
+	CompletedAt *time.Time          `json:"completed_at"`
+	CreatedAt   time.Time           `json:"created_at"`
+}
+
+// AutomationRunStep is one step a run went through.
+type AutomationRunStep struct {
+	Key  string `json:"key"`
+	Type string `json:"type"`
+	// Status is completed, skipped, waiting or failed.
+	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
+	// EmailID is the email a send_email step sent.
+	EmailID     string     `json:"email_id,omitempty"`
+	StartedAt   time.Time  `json:"started_at"`
+	CompletedAt *time.Time `json:"completed_at"`
+}
+
+// ListAutomationRunsParams filters GET /v1/automations/{id}/runs.
+type ListAutomationRunsParams struct {
+	Limit  int
+	Offset int
+	// Status keeps runs with any of these statuses, such as running and failed.
+	Status []string
+}
+
+// CustomEvent is an event automations can start on, such as user.created.
+type CustomEvent struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Schema maps payload fields to string, number, boolean or date; nil for none.
+	Schema         map[string]string `json:"schema"`
+	Received30d    int               `json:"received_30d"`
+	LastReceivedAt *time.Time        `json:"last_received_at"`
+	CreatedAt      time.Time         `json:"created_at"`
+	UpdatedAt      time.Time         `json:"updated_at"`
+}
+
+// CreateEventParams is the body of POST /v1/events.
+type CreateEventParams struct {
+	// Name is up to 100 letters, digits, ., :, - or _.
+	Name   string            `json:"name"`
+	Schema map[string]string `json:"schema,omitempty"`
+}
+
+// UpdateEventParams is the body of PATCH /v1/events/{id}. A nil Schema removes it.
+type UpdateEventParams struct {
+	Schema map[string]string `json:"schema"`
+}
+
+// SendEventParams is the body of POST /v1/events/send. Name the contact with Email or
+// ContactID, not both.
+type SendEventParams struct {
+	Event     string         `json:"event"`
+	Email     string         `json:"email,omitempty"`
+	ContactID string         `json:"contact_id,omitempty"`
+	Payload   map[string]any `json:"payload,omitempty"`
+
+	// IdempotencyKey is sent as the Idempotency-Key header: for 24 hours, the same key for the same
+	// event and contact starts nothing more.
+	IdempotencyKey string `json:"-"`
+}
+
+// SendEventResponse is the answer to Events.Send.
+type SendEventResponse struct {
+	Object      string `json:"object"`
+	Event       string `json:"event"`
+	RunsStarted int    `json:"runs_started"`
+}
+
+// Analytics
+
+// AnalyticsParams filters GET /v1/analytics. Days (default 30, at most 366) or From and To
+// choose the range.
+type AnalyticsParams struct {
+	Days int
+	// From and To are dates, YYYY-MM-DD.
+	From string
+	To   string
+	// TZ is an IANA time zone, such as Asia/Jakarta; UTC when empty.
+	TZ     string
+	Status string
+	// Source is api or smtp.
+	Source string
+	Stream string
+	// Domain is the sender's domain, such as acme.com.
+	Domain string
+}
+
+// AnalyticsCounts counts emails: Sent by the day they were created, the others by the day it
+// happened, once per email.
+type AnalyticsCounts struct {
+	Sent       int `json:"sent"`
+	Delivered  int `json:"delivered"`
+	Opened     int `json:"opened"`
+	Clicked    int `json:"clicked"`
+	Bounced    int `json:"bounced"`
+	Complained int `json:"complained"`
+}
+
+// AnalyticsDay is one day's counts.
+type AnalyticsDay struct {
+	// Date is YYYY-MM-DD.
+	Date string `json:"date"`
+	AnalyticsCounts
+}
+
+// AnalyticsRates are percentages: of emails sent, and opens and clicks of emails delivered.
+type AnalyticsRates struct {
+	DeliveryRate  float64 `json:"delivery_rate"`
+	OpenRate      float64 `json:"open_rate"`
+	ClickRate     float64 `json:"click_rate"`
+	BounceRate    float64 `json:"bounce_rate"`
+	ComplaintRate float64 `json:"complaint_rate"`
+}
+
+// DomainAnalytics is one sender domain's emails created in the range.
+type DomainAnalytics struct {
+	Domain     string `json:"domain"`
+	Emails     int    `json:"emails"`
+	Delivered  int    `json:"delivered"`
+	Bounced    int    `json:"bounced"`
+	Opened     int    `json:"opened"`
+	Complained int    `json:"complained"`
+	// Rates are in percent of Emails.
+	Rates DomainRates `json:"rates"`
+}
+
+// DomainRates are a sender domain's outcomes in percent of its emails.
+type DomainRates struct {
+	Delivered  float64 `json:"delivered"`
+	Bounced    float64 `json:"bounced"`
+	Opened     float64 `json:"opened"`
+	Complained float64 `json:"complained"`
+}
+
+// BounceCounts counts the emails that bounced in the range by Amazon SES's bounce type, and
+// those not sent because a recipient was suppressed.
+type BounceCounts struct {
+	Permanent    int `json:"permanent"`
+	Transient    int `json:"transient"`
+	Undetermined int `json:"undetermined"`
+	Suppressed   int `json:"suppressed"`
+}
+
+// AnalyticsReport is the answer to Analytics.Get.
+type AnalyticsReport struct {
+	From    string            `json:"from"`
+	To      string            `json:"to"`
+	TZ      string            `json:"tz"`
+	Series  []AnalyticsDay    `json:"series"`
+	Totals  AnalyticsCounts   `json:"totals"`
+	Rates   AnalyticsRates    `json:"rates"`
+	Domains []DomainAnalytics `json:"domains"`
+	Bounces BounceCounts      `json:"bounces"`
 }

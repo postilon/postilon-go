@@ -122,7 +122,7 @@ func ExampleDomains_Update() {
 		log.Fatal(err)
 	}
 	r := domain.InboundRecord
-	fmt.Println(r.Type, r.Name, r.Value, *r.Priority) // MX reply.acme.com inbound.postilon.com 10
+	fmt.Println(r.Type, r.Name, r.Value, *r.Priority) // MX reply.acme.com inbound-smtp.us-east-1.amazonaws.com 10
 }
 
 func ExampleStreams_Create() {
@@ -193,4 +193,78 @@ func ExampleInbound_Raw() {
 		log.Fatal(err)
 	}
 	fmt.Printf("%d bytes\n", len(raw)) // parse it with net/mail.ReadMessage
+}
+
+func ExampleContacts_Create() {
+	client := postilon.NewClient(os.Getenv("POSTILON_API_KEY"))
+
+	contact, err := client.Contacts.Create(context.Background(), &postilon.CreateContactParams{
+		Email:      "jane@example.com",
+		FirstName:  "Jane",
+		Properties: map[string]any{"plan": "pro"},
+		Topics:     []postilon.TopicSubscription{{ID: "top_…", Subscription: "opt_in"}},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(contact.ID)
+}
+
+func ExampleBroadcasts_Send() {
+	client := postilon.NewClient(os.Getenv("POSTILON_API_KEY"))
+	ctx := context.Background()
+
+	b, err := client.Broadcasts.Create(ctx, &postilon.CreateBroadcastParams{
+		Name:      "December news",
+		From:      "Acme <news@acme.com>",
+		Subject:   "What is new",
+		SegmentID: "seg_…",
+		HTML:      `<p>Hi {{ contact.first_name | "there" }}</p><p><a href="{{ unsubscribe_url }}">Unsubscribe</a></p>`,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	// Schedule it for tomorrow; nil params send it now.
+	at := time.Now().Add(24 * time.Hour)
+	b, err = client.Broadcasts.Send(ctx, b.ID, &postilon.SendBroadcastParams{ScheduledAt: &at})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(b.Status) // scheduled
+}
+
+func ExampleEvents_Send() {
+	client := postilon.NewClient(os.Getenv("POSTILON_API_KEY"))
+
+	res, err := client.Events.Send(context.Background(), &postilon.SendEventParams{
+		Event:   "user.created",
+		Email:   "jane@example.com",
+		Payload: map[string]any{"plan": "pro"},
+		// The same key for the same event and contact starts nothing more for 24 hours.
+		IdempotencyKey: "signup-usr_123",
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(res.RunsStarted)
+}
+
+func ExampleInboxes_Reply() {
+	client := postilon.NewClient(os.Getenv("POSTILON_API_KEY"))
+	ctx := context.Background()
+	inbox := "support@reply.acme.com"
+
+	emails, err := client.Inboxes.ListThreadEmails(ctx, inbox, "thr_…")
+	if err != nil {
+		log.Fatal(err)
+	}
+	last := emails.Data[len(emails.Data)-1]
+	sent, err := client.Inboxes.Reply(ctx, inbox, "thr_…", last.ID, &postilon.ReplyParams{
+		Text:           "Thanks, we are on it.",
+		IdempotencyKey: "reply-" + last.ID,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(sent.ID, sent.ThreadID)
 }
