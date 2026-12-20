@@ -1130,8 +1130,10 @@ type AutomationTrigger struct {
 }
 
 // AutomationStep is one step of an automation: Type send_email, delay, condition,
-// add_to_segment or contact_update, with its Config as JSON, such as {"duration": "3 days"} for a
-// delay. AddToSegmentStepConfig and ContactUpdateStepConfig marshal into the last two.
+// wait_for_event, add_to_segment, contact_update, topic_update, skip_repeats or contact_delete,
+// with its Config as JSON, such as {"duration": "3 days"} for a delay and {} for contact_delete.
+// WaitForEventStepConfig, AddToSegmentStepConfig, ContactUpdateStepConfig, TopicUpdateStepConfig
+// and SkipRepeatsStepConfig marshal into the others.
 type AutomationStep struct {
 	Key    string          `json:"key"`
 	Type   string          `json:"type"`
@@ -1156,13 +1158,52 @@ type AddToSegmentStepConfig struct {
 
 // ContactUpdateStepConfig is the Config of a contact_update step: the fields that are set change
 // the contact as Contacts.Update does, at least one to activate. Each property must be defined,
-// with a value of its type.
+// with a value of its type, or be an AutomationVariable. To set FirstName, LastName or
+// Unsubscribed from a variable, marshal a map instead, such as
+// map[string]any{"first_name": AutomationVariable{Var: "event.first_name"}}.
 type ContactUpdateStepConfig struct {
 	FirstName    *string `json:"first_name,omitempty"`
 	LastName     *string `json:"last_name,omitempty"`
 	Unsubscribed *bool   `json:"unsubscribed,omitempty"`
 	// Properties are merged into the contact's; a nil value removes one.
 	Properties map[string]any `json:"properties,omitempty"`
+}
+
+// AutomationVariable is a value read when the step runs: Var event.<field> from the triggering
+// event, or contact.<field> from the contact. One without a value leaves the field as it is.
+type AutomationVariable struct {
+	Var string `json:"var"`
+}
+
+// WaitForEventStepConfig is the Config of a wait_for_event step: the run waits until the contact
+// receives the custom event, or until Timeout, and goes on with the next step either way. The
+// event's payload is kept on the run in WaitEvents, which later conditions read as
+// wait_events.<event_name>[.<field>].
+type WaitForEventStepConfig struct {
+	EventName string `json:"event_name"`
+	// Timeout is a duration as a delay takes, such as "3 days"; at most and by default "30 days".
+	Timeout string `json:"timeout,omitempty"`
+	// FilterRule is a condition the event must match: its event.<field> fields read the event
+	// that arrives, contact.<field> the contact, and a {"var": "event.<field>"} value the event
+	// that started the run.
+	FilterRule json.RawMessage `json:"filter_rule,omitempty"`
+}
+
+// TopicUpdateStepConfig is the Config of a topic_update step: the contact opts in to or out of the
+// topic.
+type TopicUpdateStepConfig struct {
+	TopicID string `json:"topic_id"`
+	// Subscription is opt_in or opt_out.
+	Subscription string `json:"subscription"`
+}
+
+// SkipRepeatsStepConfig is the Config of a skip_repeats step: the run ends (skipped, with
+// StatusReason skip_repeats) when the contact already went through the step.
+type SkipRepeatsStepConfig struct {
+	// Skip is for (with Duration) or always (the last 180 days, runs it skipped included).
+	Skip string `json:"skip"`
+	// Duration, with for, is from 1 hour to 90 days, such as "7 days".
+	Duration string `json:"duration,omitempty"`
 }
 
 // Automation sends marketing email when its trigger fires for a contact.
@@ -1224,17 +1265,24 @@ type AutomationRun struct {
 	ContactID    string `json:"contact_id"`
 	Email        string `json:"email"`
 	// Status is running, completed, skipped, cancelled, quota_exceeded or failed.
-	Status       string `json:"status"`
+	Status string `json:"status"`
+	// StatusReason is such as contact_deleted, skip_repeats, marketing_limit_reached or
+	// card_required.
 	StatusReason string `json:"status_reason,omitempty"`
 	// CurrentStep is the key of the step the run is at.
 	CurrentStep string `json:"current_step"`
 	// Payload is the triggering event's payload.
-	Payload     map[string]any      `json:"payload"`
-	Steps       []AutomationRunStep `json:"steps"`
-	NextRunAt   *time.Time          `json:"next_run_at"`
-	StartedAt   time.Time           `json:"started_at"`
-	CompletedAt *time.Time          `json:"completed_at"`
-	CreatedAt   time.Time           `json:"created_at"`
+	Payload map[string]any      `json:"payload"`
+	Steps   []AutomationRunStep `json:"steps"`
+	// WaitEvents are the payloads of the events its wait_for_event steps received, by event name.
+	WaitEvents  map[string]map[string]any `json:"wait_events"`
+	NextRunAt   *time.Time                `json:"next_run_at"`
+	StartedAt   time.Time                 `json:"started_at"`
+	CompletedAt *time.Time                `json:"completed_at"`
+	CreatedAt   time.Time                 `json:"created_at"`
+	// RetryOf is the failed run this run retries; RetriedRunID the run that retries this one.
+	RetryOf      string `json:"retry_of,omitempty"`
+	RetriedRunID string `json:"retried_run_id,omitempty"`
 }
 
 // AutomationRunStep is one step a run went through.
@@ -1244,7 +1292,8 @@ type AutomationRunStep struct {
 	// Status is completed, skipped, waiting or failed.
 	Status string `json:"status"`
 	// Reason is such as contact_deleted, already_in_segment, no_change, segment_not_found,
-	// property_not_found or property_type_mismatch.
+	// topic_not_found, property_not_found, property_type_mismatch, skip_repeats, or received or
+	// timed_out for a wait_for_event step.
 	Reason string `json:"reason,omitempty"`
 	// Branch is the branch a condition with branches took: condition_met or condition_not_met.
 	Branch string `json:"branch,omitempty"`
@@ -1253,9 +1302,15 @@ type AutomationRunStep struct {
 	// SegmentID is the segment an add_to_segment step added the contact to.
 	SegmentID string `json:"segment_id,omitempty"`
 	// Changes is what a contact_update step changed.
-	Changes     *ContactChanges `json:"changes,omitempty"`
-	StartedAt   time.Time       `json:"started_at"`
-	CompletedAt *time.Time      `json:"completed_at"`
+	Changes *ContactChanges `json:"changes,omitempty"`
+	// TopicID and Subscription are the topic a topic_update step changed and what it set.
+	TopicID      string `json:"topic_id,omitempty"`
+	Subscription string `json:"subscription,omitempty"`
+	// EventName is the event a wait_for_event step waits for, and Until when it stops waiting.
+	EventName   string     `json:"event_name,omitempty"`
+	Until       *time.Time `json:"until,omitempty"`
+	StartedAt   time.Time  `json:"started_at"`
+	CompletedAt *time.Time `json:"completed_at"`
 }
 
 // ContactChanges is what a contact_update step changed: the new values of the fields that did.

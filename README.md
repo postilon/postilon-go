@@ -51,7 +51,7 @@ Every method takes a `context.Context` first and returns the decoded response. `
 | `client.Segments` | `Create`, `List`, `Get`, `Update`, `Delete`, `ListContacts` |
 | `client.Topics` | `Create`, `List`, `Get`, `Update`, `Delete` |
 | `client.Broadcasts` | `Create`, `List`, `Get`, `Update`, `Delete`, `Send` (now or scheduled), `Cancel`, `Duplicate`, `Test`, `ListRecipients` |
-| `client.Automations` | `Create`, `List`, `Get`, `Update`, `Delete`, `Activate`, `Pause`, `TestStep`, `ListRuns`, `GetRun`, `CancelRun` |
+| `client.Automations` | `Create`, `List`, `Get`, `Update`, `Delete`, `Activate`, `Pause`, `TestStep`, `ListRuns`, `GetRun`, `CancelRun`, `RetryRun` |
 | `client.Events` | `Send`, `Create`, `List`, `Get`, `Update` (the schema), `Delete` |
 | `client.Marketing` | `Usage`, `GetSettings`, `UpdateSettings` (the postal address broadcasts show) |
 | `client.Analytics` | `Get` (emails per day, rates, sender domains and bounces) |
@@ -265,6 +265,24 @@ steps := []postilon.AutomationStep{
 ```
 
 In a run, such a step has the `SegmentID` it added the contact to, or the `Changes` it made. One that changes nothing completes with the `Reason` `already_in_segment` or `no_change`; one whose segment or property was deleted fails the run (`segment_not_found`, `property_not_found`, `property_type_mismatch`).
+
+A `contact_update` value can be a [variable](https://postilon.com/docs/automations#add-to-segment-and-update-contact) read when the step runs, `AutomationVariable{Var: "event.plan"}` or `contact.<field>`. Three more steps send no email: [`topic_update`](https://postilon.com/docs/automations#update-topic-subscription) opts the contact in to or out of a topic, [`skip_repeats`](https://postilon.com/docs/automations#skip-repeats) ends the run (`skipped`, `skip_repeats`) when the contact already went through it, and [`contact_delete`](https://postilon.com/docs/automations#delete-contact) (`Config` `{}`) deletes the contact and ends the run. A [`wait_for_event`](https://postilon.com/docs/automations#wait-for-an-event) step waits until the contact receives the event, or until `Timeout`; the run keeps the payload in `WaitEvents`, which a condition after it reads as `wait_events.<event_name>`:
+
+```go
+once, _ := json.Marshal(postilon.SkipRepeatsStepConfig{Skip: "for", Duration: "7 days"})
+save, _ := json.Marshal(postilon.ContactUpdateStepConfig{Properties: map[string]any{"plan": postilon.AutomationVariable{Var: "event.plan"}}})
+stop, _ := json.Marshal(postilon.TopicUpdateStepConfig{TopicID: "top_…", Subscription: "opt_out"})
+wait, _ := json.Marshal(postilon.WaitForEventStepConfig{EventName: "payment.succeeded", Timeout: "3 days"})
+steps := []postilon.AutomationStep{
+	{Key: "once", Type: "skip_repeats", Config: once},
+	{Key: "save_plan", Type: "contact_update", Config: save},
+	{Key: "stop_tips", Type: "topic_update", Config: stop},
+	{Key: "wait_payment", Type: "wait_for_event", Config: wait},
+	{Key: "paid", Type: "condition", Config: json.RawMessage(`{"type": "rule", "field": "wait_events.payment.succeeded", "operator": "exists"}`), Branches: &postilon.AutomationStepBranches{ /* … */ }},
+}
+```
+
+While it waits, the run's step has `Status` `waiting`, the `EventName` and the time it waits `Until`; afterwards the `Reason` `received` or `timed_out`. `RetryRun` retries a `failed` run as a new run (once, within 30 days, if it sent no email) or a `quota_exceeded` run at once, and returns the run that goes on; the new run has `RetryOf`, the failed one `RetriedRunID`. It can send real email.
 
 ## API keys and credits
 

@@ -28,7 +28,7 @@ import (
 
 const (
 	// Version is the version of this package.
-	Version = "1.4.0"
+	Version = "1.5.0"
 	// DefaultBaseURL is the address of the Postilon API.
 	DefaultBaseURL = "https://api.postilon.com"
 
@@ -1044,6 +1044,15 @@ func (r *Automations) GetRun(ctx context.Context, automationID, runID string) (*
 // CancelRun cancels a running or quota_exceeded run.
 func (r *Automations) CancelRun(ctx context.Context, automationID, runID string) (*AutomationRun, error) {
 	return do[AutomationRun](ctx, r.c, http.MethodPost, automationPath(automationID)+"/runs/"+pathID(runID)+"/cancel", nil, nil)
+}
+
+// RetryRun retries a run without sending the event again; the automation must be active. A failed
+// run is retried once, within 30 days, if it sent no email, as a new run from the trigger (with
+// RetryOf); a quota_exceeded run goes on at once (402 card_required, or 429
+// marketing_limit_reached while what held it is there). It returns the run that goes on, and can
+// send real email.
+func (r *Automations) RetryRun(ctx context.Context, automationID, runID string) (*AutomationRun, error) {
+	return do[AutomationRun](ctx, r.c, http.MethodPost, automationPath(automationID)+"/runs/"+pathID(runID)+"/retry", nil, nil)
 }
 
 // Events sends and manages the custom events automations start on. An event is named by its ID

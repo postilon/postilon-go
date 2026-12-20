@@ -143,7 +143,7 @@ const (
 	cancelJSON          = `{"broadcast":` + broadcastJSON + `,"canceled_emails":3}`
 	broadcastTestJSON   = `{"sent":2,"email_ids":["msg_4","msg_5"]}`
 	automationJSON      = `{"id":"aut_1","name":"Welcome series","status":"active","trigger":{"type":"event","event_name":"user.created"},"steps":[{"key":"is_pro","type":"condition","config":{"type":"rule","field":"event.plan","operator":"eq","value":"pro"},"branches":{"condition_met":[{"key":"pro_welcome","type":"send_email","config":{"from":"hello@acme.com","subject":"Welcome to Pro","html":"<p>Hi</p>"}}],"condition_not_met":[{"key":"wait","type":"delay","config":{"duration":"3 days"}},{"key":"has_plan","type":"condition","config":{"type":"rule","field":"contact.plan","operator":"exists"},"branches":{"condition_met":[],"condition_not_met":[]}}]}}],"activated_at":"2026-12-01T09:00:00Z","created_at":"2026-11-30T09:00:00Z","updated_at":"2026-12-01T09:00:00Z","stats":{"runs":10,"running":2,"completed":6,"failed":1,"cancelled":0,"skipped":1,"quota_exceeded":0,"emails":12}}`
-	runJSON             = `{"id":"run_1","automation_id":"aut_1","contact_id":"con_1","email":"jane@example.com","status":"failed","status_reason":"step_failed","current_step":"welcome","payload":{"plan":"pro"},"steps":[{"key":"is_pro","type":"condition","status":"completed","branch":"condition_met","started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:00Z"},{"key":"welcome","type":"send_email","status":"failed","reason":"domain_not_verified","email_id":"msg_6","started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:01Z"}],"next_run_at":null,"started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:01Z","created_at":"2026-12-01T09:00:00Z"}`
+	runJSON             = `{"id":"run_1","automation_id":"aut_1","contact_id":"con_1","email":"jane@example.com","status":"failed","status_reason":"step_failed","current_step":"welcome","payload":{"plan":"pro"},"steps":[{"key":"is_pro","type":"condition","status":"completed","branch":"condition_met","started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:00Z"},{"key":"welcome","type":"send_email","status":"failed","reason":"domain_not_verified","email_id":"msg_6","started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:01Z"}],"wait_events":{},"next_run_at":null,"started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:01Z","created_at":"2026-12-01T09:00:00Z","retried_run_id":"run_2"}`
 	customEventJSON     = `{"id":"cev_1","name":"user.created","schema":{"plan":"string"},"received_30d":12,"last_received_at":"2026-12-01T09:00:00Z","created_at":"2026-11-01T09:00:00Z","updated_at":"2026-11-02T09:00:00Z"}`
 	sendEventJSON       = `{"object":"event","event":"user.created","runs_started":1}`
 	analyticsDayJSON    = `{"date":"2026-12-01","sent":10,"delivered":9,"opened":4,"clicked":1,"bounced":1,"complained":0}`
@@ -204,7 +204,7 @@ func TestSendEmail(t *testing.T) {
 		"Content-Type":    "application/json",
 		"Accept":          "application/json",
 		"Idempotency-Key": "receipt-order-123",
-		"User-Agent":      "postilon-go/1.4.0",
+		"User-Agent":      "postilon-go/1.5.0",
 	} {
 		if got := c.Header.Get(name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
@@ -596,6 +596,7 @@ func TestRoutes(t *testing.T) {
 		}, "GET", "/v1/automations/aut_1/runs?limit=5&status=running%2Cfailed", "", listJSON(runJSON)},
 		{"Automations.GetRun", func(c *Client) (any, error) { return c.Automations.GetRun(ctx, "aut_1", "run_1") }, "GET", "/v1/automations/aut_1/runs/run_1", "", runJSON},
 		{"Automations.CancelRun", func(c *Client) (any, error) { return c.Automations.CancelRun(ctx, "aut_1", "run_1") }, "POST", "/v1/automations/aut_1/runs/run_1/cancel", "", runJSON},
+		{"Automations.RetryRun", func(c *Client) (any, error) { return c.Automations.RetryRun(ctx, "aut_1", "run_1") }, "POST", "/v1/automations/aut_1/runs/run_1/retry", "", runJSON},
 
 		{"Events.Send", func(c *Client) (any, error) {
 			return c.Events.Send(ctx, &SendEventParams{Event: "user.created", ContactID: "con_1", Payload: map[string]any{"plan": "pro"}})
@@ -651,7 +652,7 @@ func TestRoutes(t *testing.T) {
 			if c.Method != r.method || c.RequestURI != r.uri {
 				t.Errorf("request = %s %s, want %s %s", c.Method, c.RequestURI, r.method, r.uri)
 			}
-			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.4.0" {
+			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.5.0" {
 				t.Errorf("headers = %v", c.Header)
 			}
 			if _, ok := c.Header["Idempotency-Key"]; ok {
@@ -941,6 +942,40 @@ func TestContactStepConfigs(t *testing.T) {
 	}
 }
 
+func TestMoreStepConfigs(t *testing.T) {
+	api := newFakeAPI(t)
+	api.answer(200, automationJSON)
+	once, _ := json.Marshal(SkipRepeatsStepConfig{Skip: "for", Duration: "7 days"})
+	always, _ := json.Marshal(SkipRepeatsStepConfig{Skip: "always"})
+	wait, _ := json.Marshal(WaitForEventStepConfig{EventName: "order.paid", Timeout: "1 day",
+		FilterRule: json.RawMessage(`{"type":"rule","field":"event.order_id","operator":"eq","value":{"var":"event.order_id"}}`)})
+	save, _ := json.Marshal(ContactUpdateStepConfig{Properties: map[string]any{"plan": AutomationVariable{Var: "event.plan"}}})
+	name, _ := json.Marshal(map[string]any{"first_name": AutomationVariable{Var: "event.first_name"}})
+	topic, _ := json.Marshal(TopicUpdateStepConfig{TopicID: "top_1", Subscription: "opt_out"})
+	_, err := api.client().Automations.Update(context.Background(), "aut_1", &UpdateAutomationParams{Steps: []AutomationStep{
+		{Key: "once", Type: "skip_repeats", Config: once},
+		{Key: "first", Type: "skip_repeats", Config: always},
+		{Key: "wait", Type: "wait_for_event", Config: wait},
+		{Key: "save", Type: "contact_update", Config: save},
+		{Key: "name", Type: "contact_update", Config: name},
+		{Key: "stop", Type: "topic_update", Config: topic},
+		{Key: "remove", Type: "contact_delete", Config: json.RawMessage(`{}`)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"steps":[{"key":"once","type":"skip_repeats","config":{"skip":"for","duration":"7 days"}},` +
+		`{"key":"first","type":"skip_repeats","config":{"skip":"always"}},` +
+		`{"key":"wait","type":"wait_for_event","config":{"event_name":"order.paid","timeout":"1 day","filter_rule":{"type":"rule","field":"event.order_id","operator":"eq","value":{"var":"event.order_id"}}}},` +
+		`{"key":"save","type":"contact_update","config":{"properties":{"plan":{"var":"event.plan"}}}},` +
+		`{"key":"name","type":"contact_update","config":{"first_name":{"var":"event.first_name"}}},` +
+		`{"key":"stop","type":"topic_update","config":{"topic_id":"top_1","subscription":"opt_out"}},` +
+		`{"key":"remove","type":"contact_delete","config":{}}]}`
+	if c := api.only(t); !sameJSON(t, c.Body, []byte(want)) {
+		t.Errorf("body = %s", c.Body)
+	}
+}
+
 func TestIdempotencyKeys(t *testing.T) {
 	ctx := context.Background()
 	tests := []struct {
@@ -1120,6 +1155,20 @@ func TestDecodedMarketingTypes(t *testing.T) {
 	if ch := run.Steps[1].Changes; run.Steps[0].SegmentID != "seg_1" || ch == nil || *ch.FirstName != "Ann" || ch.LastName != nil || ch.Unsubscribed != nil ||
 		ch.Properties["plan"] != "pro" || ch.Properties["trial_ends"] != nil || len(ch.Properties) != 2 || run.Steps[2].Changes != nil || run.Steps[2].Reason != "no_change" {
 		t.Errorf("run steps = %+v", run.Steps)
+	}
+
+	api.answer(200, `{"id":"run_3","automation_id":"aut_1","contact_id":"con_1","email":"jane@example.com","status":"running","current_step":"wait_again","payload":{},"steps":[`+
+		`{"key":"wait","type":"wait_for_event","status":"completed","reason":"received","event_name":"payment.succeeded","until":"2026-12-04T09:00:00Z","started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-02T09:00:00Z"},`+
+		`{"key":"stop","type":"topic_update","status":"completed","topic_id":"top_1","subscription":"opt_out","started_at":"2026-12-02T09:00:00Z","completed_at":"2026-12-02T09:00:00Z"},`+
+		`{"key":"wait_again","type":"wait_for_event","status":"waiting","event_name":"order.shipped","until":"2026-12-05T09:00:00Z","started_at":"2026-12-02T09:00:00Z","completed_at":null}],`+
+		`"wait_events":{"payment.succeeded":{"amount":42}},"next_run_at":"2026-12-05T09:00:00Z","started_at":"2026-12-01T09:00:00Z","completed_at":null,"created_at":"2026-12-01T09:00:00Z","retry_of":"run_1"}`)
+	run, err = client.Automations.GetRun(ctx, "aut_1", "run_3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := run.Steps; st[0].Reason != "received" || st[0].EventName != "payment.succeeded" || st[2].Status != "waiting" || st[2].Until == nil || !st[2].Until.Equal(time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)) ||
+		st[1].TopicID != "top_1" || st[1].Subscription != "opt_out" || run.WaitEvents["payment.succeeded"]["amount"] != float64(42) || run.RetryOf != "run_1" || run.RetriedRunID != "" {
+		t.Errorf("run = %+v", run)
 	}
 
 	api.answer(200, contactJSON)
