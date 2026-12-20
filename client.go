@@ -28,7 +28,7 @@ import (
 
 const (
 	// Version is the version of this package.
-	Version = "1.5.0"
+	Version = "1.6.0"
 	// DefaultBaseURL is the address of the Postilon API.
 	DefaultBaseURL = "https://api.postilon.com"
 
@@ -254,6 +254,13 @@ func (r *Emails) List(ctx context.Context, params *ListEmailsParams) (*List[Emai
 	return do[List[Email]](ctx, r.c, http.MethodGet, "/v1/emails", q, nil)
 }
 
+// Update reschedules a scheduled email to params.ScheduledAt, which must be in the future (400
+// invalid_scheduled_at), and adds an email.rescheduled event. An email that is no longer
+// scheduled fails with 409 cannot_reschedule.
+func (r *Emails) Update(ctx context.Context, emailID string, params *UpdateEmailParams) (*Email, error) {
+	return do[Email](ctx, r.c, http.MethodPatch, "/v1/emails/"+pathID(emailID), nil, params)
+}
+
 // Cancel cancels a queued or scheduled email. Once delivery started it fails with
 // 409 cannot_cancel.
 func (r *Emails) Cancel(ctx context.Context, emailID string) (*Email, error) {
@@ -341,9 +348,19 @@ func (r *Templates) Get(ctx context.Context, templateID string) (*Template, erro
 	return do[Template](ctx, r.c, http.MethodGet, "/v1/templates/"+pathID(templateID), nil, nil)
 }
 
-// Update changes a template.
+// Update changes a template's draft.
 func (r *Templates) Update(ctx context.Context, templateID string, params *UpdateTemplateParams) (*Template, error) {
 	return do[Template](ctx, r.c, http.MethodPatch, "/v1/templates/"+pathID(templateID), nil, params)
+}
+
+// Publish publishes a template's draft: emails sent from then on use it.
+func (r *Templates) Publish(ctx context.Context, templateID string) (*Template, error) {
+	return do[Template](ctx, r.c, http.MethodPost, "/v1/templates/"+pathID(templateID)+"/publish", nil, nil)
+}
+
+// Duplicate copies a template's draft into a new draft template named "<name> (copy)".
+func (r *Templates) Duplicate(ctx context.Context, templateID string) (*Template, error) {
+	return do[Template](ctx, r.c, http.MethodPost, "/v1/templates/"+pathID(templateID)+"/duplicate", nil, nil)
 }
 
 // Delete deletes a template.

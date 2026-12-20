@@ -37,9 +37,9 @@ Every method takes a `context.Context` first and returns the decoded response. `
 
 | Field | Methods |
 | --- | --- |
-| `client.Emails` | `Send`, `SendBatch` (up to 100, all or nothing), `Get`, `List`, `Cancel` (a queued or scheduled email), `ExportCSV` (every email, as CSV) |
+| `client.Emails` | `Send`, `SendBatch` (up to 100, all or nothing), `Get`, `List`, `Update` (reschedule a scheduled email), `Cancel` (a queued or scheduled email), `ExportCSV` (every email, as CSV) |
 | `client.Domains` | `Create`, `List`, `Get`, `Verify` (check DNS now), `Update` (tracking, inbound), `Delete`, `GetTracking`, `SetTracking`, `VerifyTracking`, `DeleteTracking` (a custom tracking subdomain) |
-| `client.Templates` | `Create`, `List`, `Get`, `Update`, `Delete` |
+| `client.Templates` | `Create`, `List`, `Get`, `Update` (the draft), `Publish`, `Duplicate`, `Delete` |
 | `client.Files` | `Upload`, `List`, `Delete` |
 | `client.Suppressions` | `List`, `Create` (in every stream, or one), `Delete` |
 | `client.Streams` | `List`, `Create`, `Get`, `Update` (the description), `Delete` |
@@ -66,6 +66,41 @@ domain, err := client.Domains.Update(ctx, "dom_…", &postilon.UpdateDomainParam
 	OpenTrackingEnabled: postilon.Bool(false),
 })
 ```
+
+## Scheduling and templates
+
+With `ScheduledAt` the email waits as `scheduled`. Until it goes out, `Emails.Update` moves it to another time in the future (`400 invalid_scheduled_at` otherwise; `409 cannot_reschedule` once it is no longer scheduled), and `Emails.Cancel` cancels it:
+
+```go
+email, err = client.Emails.Update(ctx, email.ID, &postilon.UpdateEmailParams{ScheduledAt: time.Now().Add(48 * time.Hour)})
+```
+
+Editing a [template](https://postilon.com/docs/sending#templates) changes its draft; emails are sent with the version last published. `Status` is `draft` until the first `Publish`, then `published`, and `HasUnpublishedVersions` says whether the draft differs from what is sent. A template declares its variables with a `Type` (`string` or `number`) and an optional `FallbackValue`:
+
+```go
+tmpl, err := client.Templates.Create(ctx, &postilon.CreateTemplateParams{
+	Name:            "Order shipped",
+	SubjectTemplate: "Order {{ order_id }} is on its way",
+	HTMLTemplate:    "<p>Hi {{ name }}, your {{ total }} items have shipped.</p>",
+	Variables: []postilon.TemplateVariable{
+		{Key: "name", Type: "string", FallbackValue: "there"},
+		{Key: "order_id", Type: "string"},
+		{Key: "total", Type: "number"},
+	},
+})
+if err != nil {
+	return err
+}
+if _, err := client.Templates.Publish(ctx, tmpl.ID); err != nil {
+	return err
+}
+_, err = client.Emails.Send(ctx, &postilon.SendEmailParams{
+	From: "shop@acme.com", To: []string{"jane@example.com"}, TemplateID: tmpl.ID,
+	Variables: map[string]string{"order_id": "A-1001", "total": "3"},
+})
+```
+
+A declared variable without a fallback must be sent (`422 missing_template_variable`), and a `number` variable takes a string that is a number (`422 invalid_template_variable`). Sending with a template never published fails with `422 template_not_published`. `Duplicate` copies the draft into a new draft template named "… (copy)".
 
 ## Streams
 
@@ -99,7 +134,7 @@ A retry with the same key and body returns the original response. The same key w
 
 ## Errors
 
-When the API answers with an error, the method returns a `*postilon.Error` with the HTTP `Status`, the `Code` and the `Message` ([list of codes](https://postilon.com/docs/errors)). Network failures and cancelled contexts return the error the `http.Client` returned.
+When the API answers with an error, the method returns a `*postilon.Error` with the HTTP `Status`, the `Code` and the `Message` ([list of codes](https://postilon.com/docs/errors)). Network failures and canceled contexts return the error the `http.Client` returned.
 
 ```go
 _, err := client.Emails.Send(ctx, params)

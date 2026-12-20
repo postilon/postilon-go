@@ -57,12 +57,14 @@ type SendEmailParams struct {
 	Cc   []string `json:"cc,omitempty"`
 	Bcc  []string `json:"bcc,omitempty"`
 	// Subject is required unless TemplateID is set.
-	Subject    string `json:"subject,omitempty"`
-	HTML       string `json:"html,omitempty"`
-	Text       string `json:"text,omitempty"`
-	ReplyTo    string `json:"reply_to,omitempty"`
+	Subject string `json:"subject,omitempty"`
+	HTML    string `json:"html,omitempty"`
+	Text    string `json:"text,omitempty"`
+	ReplyTo string `json:"reply_to,omitempty"`
+	// TemplateID renders the template's published version.
 	TemplateID string `json:"template_id,omitempty"`
-	// Variables fills {{ variable }} placeholders.
+	// Variables fills {{ variable }} placeholders. A template's number variable takes a string
+	// that is a number, such as "19.90".
 	Variables   map[string]string `json:"variables,omitempty"`
 	Attachments []Attachment      `json:"attachments,omitempty"`
 	// Headers are extra email headers, such as X-Entity-Ref-ID.
@@ -127,6 +129,12 @@ type BatchResult struct {
 	ID     string `json:"id"`
 	To     string `json:"to"`
 	Status string `json:"status"`
+}
+
+// UpdateEmailParams is the body of PATCH /v1/emails/{id}, which reschedules a scheduled email.
+type UpdateEmailParams struct {
+	// ScheduledAt is the new time to send at, in the future.
+	ScheduledAt time.Time `json:"scheduled_at"`
 }
 
 // ListEmailsParams filters GET /v1/emails.
@@ -299,36 +307,57 @@ type SetTrackingDomainParams struct {
 
 // Templates
 
-// Template is a stored subject, HTML and text with {{ variable }} placeholders.
+// Template is a stored subject, HTML and text with {{ variable }} placeholders. Its fields are
+// the draft; emails are sent with the version last published (Templates.Publish).
 type Template struct {
-	ID              string `json:"id"`
-	WorkspaceID     string `json:"workspace_id"`
-	Name            string `json:"name"`
-	SubjectTemplate string `json:"subject_template"`
-	HTMLTemplate    string `json:"html_template"`
-	TextTemplate    string `json:"text_template"`
-	// Variables are the variable names the template uses, for reference.
-	Variables []string  `json:"variables"`
-	UpdatedAt time.Time `json:"updated_at"`
-	CreatedAt time.Time `json:"created_at"`
+	ID              string             `json:"id"`
+	WorkspaceID     string             `json:"workspace_id"`
+	Name            string             `json:"name"`
+	SubjectTemplate string             `json:"subject_template"`
+	HTMLTemplate    string             `json:"html_template"`
+	TextTemplate    string             `json:"text_template"`
+	Variables       []TemplateVariable `json:"variables"`
+	// Status is draft until the template is first published, then published.
+	Status      string     `json:"status"`
+	PublishedAt *time.Time `json:"published_at"`
+	// HasUnpublishedVersions is whether the draft differs from the published version.
+	HasUnpublishedVersions bool      `json:"has_unpublished_versions"`
+	UpdatedAt              time.Time `json:"updated_at"`
+	CreatedAt              time.Time `json:"created_at"`
+}
+
+// TemplateVariable is a variable a template declares. An email that leaves it out, or sends it
+// empty, gets FallbackValue; one without a fallback must be given (422
+// missing_template_variable), and a number variable takes a number (422
+// invalid_template_variable).
+type TemplateVariable struct {
+	// Key is letters, digits and underscores, as in {{ order_id }}.
+	Key string `json:"key"`
+	// Type is string (also when empty) or number.
+	Type string `json:"type,omitempty"`
+	// FallbackValue is a string for a string variable, a number (float64 when decoded) for a
+	// number variable, or nil for none.
+	FallbackValue any `json:"fallback_value"`
 }
 
 // CreateTemplateParams is the body of POST /v1/templates. Name is required.
 type CreateTemplateParams struct {
-	Name            string   `json:"name"`
-	SubjectTemplate string   `json:"subject_template,omitempty"`
-	HTMLTemplate    string   `json:"html_template,omitempty"`
-	TextTemplate    string   `json:"text_template,omitempty"`
-	Variables       []string `json:"variables,omitempty"`
+	Name            string `json:"name"`
+	SubjectTemplate string `json:"subject_template,omitempty"`
+	HTMLTemplate    string `json:"html_template,omitempty"`
+	TextTemplate    string `json:"text_template,omitempty"`
+	// Variables holds at most 50, each key once.
+	Variables []TemplateVariable `json:"variables,omitempty"`
 }
 
-// UpdateTemplateParams changes a template. Empty fields keep their current value.
+// UpdateTemplateParams changes a template's draft. Empty fields keep their current value.
 type UpdateTemplateParams struct {
-	Name            string   `json:"name,omitempty"`
-	SubjectTemplate string   `json:"subject_template,omitempty"`
-	HTMLTemplate    string   `json:"html_template,omitempty"`
-	TextTemplate    string   `json:"text_template,omitempty"`
-	Variables       []string `json:"variables,omitempty"`
+	Name            string `json:"name,omitempty"`
+	SubjectTemplate string `json:"subject_template,omitempty"`
+	HTMLTemplate    string `json:"html_template,omitempty"`
+	TextTemplate    string `json:"text_template,omitempty"`
+	// Variables replaces the list; nil and empty keep it.
+	Variables []TemplateVariable `json:"variables,omitempty"`
 }
 
 // Files
@@ -1228,7 +1257,7 @@ type AutomationStats struct {
 	Running       int `json:"running"`
 	Completed     int `json:"completed"`
 	Failed        int `json:"failed"`
-	Cancelled     int `json:"cancelled"`
+	Canceled      int `json:"canceled"`
 	Skipped       int `json:"skipped"`
 	QuotaExceeded int `json:"quota_exceeded"`
 	Emails        int `json:"emails"`
@@ -1264,10 +1293,10 @@ type AutomationRun struct {
 	AutomationID string `json:"automation_id"`
 	ContactID    string `json:"contact_id"`
 	Email        string `json:"email"`
-	// Status is running, completed, skipped, cancelled, quota_exceeded or failed.
+	// Status is running, completed, skipped, canceled, quota_exceeded or failed.
 	Status string `json:"status"`
-	// StatusReason is such as contact_deleted, skip_repeats, marketing_limit_reached or
-	// card_required.
+	// StatusReason is such as contact_deleted, skip_repeats, marketing_limit_reached,
+	// card_required or internal_error.
 	StatusReason string `json:"status_reason,omitempty"`
 	// CurrentStep is the key of the step the run is at.
 	CurrentStep string `json:"current_step"`

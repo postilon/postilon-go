@@ -65,7 +65,7 @@ func ExampleEmails_Send_scheduledWithAttachment() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	// Until it is sent, a scheduled email can be cancelled.
+	// Until it is sent, a scheduled email can be canceled.
 	if _, err := client.Emails.Cancel(context.Background(), email.ID); err != nil {
 		log.Fatal(err)
 	}
