@@ -97,10 +97,12 @@ type SendEmailResponse struct {
 	CreatedAt   time.Time  `json:"created_at"`
 }
 
-// BatchEmail is one email of a batch, with its own recipient and variables.
+// BatchEmail is one email of a batch, with its own recipient, variables and send time.
 type BatchEmail struct {
 	To        string            `json:"to"`
 	Variables map[string]string `json:"variables,omitempty"`
+	// ScheduledAt sends this email at this time instead of now.
+	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
 }
 
 // SendBatchParams is the body of POST /v1/emails/batch.
@@ -350,6 +352,8 @@ type CreateTemplateParams struct {
 	TextTemplate    string `json:"text_template,omitempty"`
 	// Variables holds at most 50, each key once.
 	Variables []TemplateVariable `json:"variables,omitempty"`
+	// Design is the dashboard's visual editor's blocks and theme, as Template.Design returns them.
+	Design json.RawMessage `json:"design,omitempty"`
 }
 
 // UpdateTemplateParams changes a template's draft. Empty fields keep their current value.
@@ -360,6 +364,9 @@ type UpdateTemplateParams struct {
 	TextTemplate    string `json:"text_template,omitempty"`
 	// Variables replaces the list; nil and empty keep it.
 	Variables []TemplateVariable `json:"variables,omitempty"`
+	// Design replaces the visual editor's design; nil keeps it, unless HTMLTemplate is set, and
+	// json.RawMessage("null") makes it an HTML template.
+	Design json.RawMessage `json:"design,omitempty"`
 }
 
 // Files

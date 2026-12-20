@@ -204,7 +204,7 @@ func TestSendEmail(t *testing.T) {
 		"Content-Type":    "application/json",
 		"Accept":          "application/json",
 		"Idempotency-Key": "receipt-order-123",
-		"User-Agent":      "postilon-go/1.6.1",
+		"User-Agent":      "postilon-go/1.7.0",
 	} {
 		if got := c.Header.Get(name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
@@ -352,6 +352,10 @@ func TestRoutes(t *testing.T) {
 		{"Emails.SendBatch", func(c *Client) (any, error) {
 			return c.Emails.SendBatch(ctx, &SendBatchParams{From: "a@acme.com", TemplateID: "tmpl_1", Stream: "receipts", Batch: []BatchEmail{{To: "b@example.com", Variables: map[string]string{"n": "1"}}, {To: "c@example.com"}}})
 		}, "POST", "/v1/emails/batch", `{"from":"a@acme.com","template_id":"tmpl_1","stream":"receipts","batch":[{"to":"b@example.com","variables":{"n":"1"}},{"to":"c@example.com"}]}`, batchJSON},
+		{"Emails.SendBatch scheduled", func(c *Client) (any, error) {
+			at := time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)
+			return c.Emails.SendBatch(ctx, &SendBatchParams{From: "a@acme.com", Subject: "s", Text: "t", Batch: []BatchEmail{{To: "b@example.com", ScheduledAt: &at}}})
+		}, "POST", "/v1/emails/batch", `{"from":"a@acme.com","subject":"s","text":"t","batch":[{"to":"b@example.com","scheduled_at":"2026-11-02T09:00:00Z"}]}`, batchJSON},
 		{"Emails.Get", func(c *Client) (any, error) { return c.Emails.Get(ctx, "msg_1") }, "GET", "/v1/emails/msg_1", "", emailJSON},
 		{"Emails.List", func(c *Client) (any, error) { return c.Emails.List(ctx, nil) }, "GET", "/v1/emails", "", listJSON(emailJSON)},
 		{"Emails.Update", func(c *Client) (any, error) {
@@ -379,6 +383,9 @@ func TestRoutes(t *testing.T) {
 		{"Templates.Create", func(c *Client) (any, error) {
 			return c.Templates.Create(ctx, &CreateTemplateParams{Name: "Welcome", SubjectTemplate: "Hi {{ name }}"})
 		}, "POST", "/v1/templates", `{"name":"Welcome","subject_template":"Hi {{ name }}"}`, templateJSON},
+		{"Templates.Create design", func(c *Client) (any, error) {
+			return c.Templates.Create(ctx, &CreateTemplateParams{Name: "Welcome", HTMLTemplate: "<p/>", Design: json.RawMessage(`{"version":1,"blocks":[]}`)})
+		}, "POST", "/v1/templates", `{"name":"Welcome","html_template":"<p/>","design":{"version":1,"blocks":[]}}`, templateJSON},
 		{"Templates.List", func(c *Client) (any, error) { return c.Templates.List(ctx, &ListParams{Limit: 5}) }, "GET", "/v1/templates?limit=5", "", listJSON(templateJSON)},
 		{"Templates.Get", func(c *Client) (any, error) { return c.Templates.Get(ctx, "tmpl_1") }, "GET", "/v1/templates/tmpl_1", "", templateJSON},
 		{"Templates.Update", func(c *Client) (any, error) {
@@ -387,6 +394,9 @@ func TestRoutes(t *testing.T) {
 		{"Templates.Update variables", func(c *Client) (any, error) {
 			return c.Templates.Update(ctx, "tmpl_1", &UpdateTemplateParams{Variables: []TemplateVariable{{Key: "name"}, {Key: "total", Type: "number", FallbackValue: 0}}})
 		}, "PATCH", "/v1/templates/tmpl_1", `{"variables":[{"key":"name","fallback_value":null},{"key":"total","type":"number","fallback_value":0}]}`, templateJSON},
+		{"Templates.Update design null", func(c *Client) (any, error) {
+			return c.Templates.Update(ctx, "tmpl_1", &UpdateTemplateParams{Design: json.RawMessage("null")})
+		}, "PATCH", "/v1/templates/tmpl_1", `{"design":null}`, templateJSON},
 		{"Templates.Publish", func(c *Client) (any, error) { return c.Templates.Publish(ctx, "tmpl_1") }, "POST", "/v1/templates/tmpl_1/publish", "", templateJSON},
 		{"Templates.Duplicate", func(c *Client) (any, error) { return c.Templates.Duplicate(ctx, "tmpl_1") }, "POST", "/v1/templates/tmpl_1/duplicate", "", templateJSON},
 		{"Templates.Delete", func(c *Client) (any, error) { return nil, c.Templates.Delete(ctx, "tmpl_1") }, "DELETE", "/v1/templates/tmpl_1", "", deletedJSON},
@@ -660,7 +670,7 @@ func TestRoutes(t *testing.T) {
 			if c.Method != r.method || c.RequestURI != r.uri {
 				t.Errorf("request = %s %s, want %s %s", c.Method, c.RequestURI, r.method, r.uri)
 			}
-			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.6.1" {
+			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.7.0" {
 				t.Errorf("headers = %v", c.Header)
 			}
 			if _, ok := c.Header["Idempotency-Key"]; ok {
