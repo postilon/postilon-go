@@ -37,7 +37,7 @@ Every method takes a `context.Context` first and returns the decoded response. `
 
 | Field | Methods |
 | --- | --- |
-| `client.Emails` | `Send`, `SendBatch` (up to 100, all or nothing), `Get`, `List`, `Update` (reschedule a scheduled email), `Cancel` (a queued or scheduled email), `ExportCSV` (every email, as CSV) |
+| `client.Emails` | `Send`, `SendBatchEmails` (up to 100 whole emails, as Resend's batch send; no attachments), `SendBatch` (up to 100 recipients of shared content), both all or nothing, `Get`, `List`, `Update` (reschedule a scheduled email), `Cancel` (a queued or scheduled email), `ExportCSV` (every email, as CSV) |
 | `client.Domains` | `Create`, `List`, `Get`, `Verify` (check DNS now), `Update` (tracking, inbound), `Delete`, `GetTracking`, `SetTracking`, `VerifyTracking`, `DeleteTracking` (a custom tracking subdomain) |
 | `client.Templates` | `Create`, `List`, `Get`, `Update` (the draft), `Publish`, `Duplicate`, `Delete` |
 | `client.Files` | `Upload`, `List`, `Delete` |
@@ -69,7 +69,7 @@ domain, err := client.Domains.Update(ctx, "dom_…", &postilon.UpdateDomainParam
 
 ## Scheduling and templates
 
-With `ScheduledAt` the email waits as `scheduled`. Until it goes out, `Emails.Update` moves it to another time in the future (`400 invalid_scheduled_at` otherwise; `409 cannot_reschedule` once it is no longer scheduled), and `Emails.Cancel` cancels it:
+With `ScheduledAt`, at most 30 days ahead, the email waits as `scheduled`. Until it goes out, `Emails.Update` moves it to another time in the future (`400 invalid_scheduled_at` otherwise; `409 cannot_reschedule` once it is no longer scheduled), and `Emails.Cancel` cancels it:
 
 ```go
 email, err = client.Emails.Update(ctx, email.ID, &postilon.UpdateEmailParams{ScheduledAt: time.Now().Add(48 * time.Hour)})

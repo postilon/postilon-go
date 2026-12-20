@@ -28,7 +28,7 @@ import (
 
 const (
 	// Version is the version of this package.
-	Version = "1.7.0"
+	Version = "1.8.0"
 	// DefaultBaseURL is the address of the Postilon API.
 	DefaultBaseURL = "https://api.postilon.com"
 
@@ -220,6 +220,13 @@ func (r *Emails) Send(ctx context.Context, params *SendEmailParams) (*SendEmailR
 // SendBatch sends up to 100 emails, all or nothing (POST /v1/emails/batch).
 func (r *Emails) SendBatch(ctx context.Context, params *SendBatchParams) (*SendBatchResponse, error) {
 	return do[SendBatchResponse](ctx, r.c, http.MethodPost, "/v1/emails/batch", nil, params)
+}
+
+// SendBatchEmails sends up to 100 whole emails, each with its own sender, recipients, content and
+// send time, all or nothing (POST /v1/emails/batch with a list, as Resend's batch send). The emails
+// cannot have Attachments, and their IdempotencyKey is not used.
+func (r *Emails) SendBatchEmails(ctx context.Context, emails []SendEmailParams) (*SendBatchResponse, error) {
+	return do[SendBatchResponse](ctx, r.c, http.MethodPost, "/v1/emails/batch", nil, emails)
 }
 
 // Get returns an email with its events.

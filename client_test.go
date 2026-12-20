@@ -204,7 +204,7 @@ func TestSendEmail(t *testing.T) {
 		"Content-Type":    "application/json",
 		"Accept":          "application/json",
 		"Idempotency-Key": "receipt-order-123",
-		"User-Agent":      "postilon-go/1.7.0",
+		"User-Agent":      "postilon-go/1.8.0",
 	} {
 		if got := c.Header.Get(name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
@@ -356,6 +356,13 @@ func TestRoutes(t *testing.T) {
 			at := time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)
 			return c.Emails.SendBatch(ctx, &SendBatchParams{From: "a@acme.com", Subject: "s", Text: "t", Batch: []BatchEmail{{To: "b@example.com", ScheduledAt: &at}}})
 		}, "POST", "/v1/emails/batch", `{"from":"a@acme.com","subject":"s","text":"t","batch":[{"to":"b@example.com","scheduled_at":"2026-11-02T09:00:00Z"}]}`, batchJSON},
+		{"Emails.SendBatchEmails", func(c *Client) (any, error) {
+			at := time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)
+			return c.Emails.SendBatchEmails(ctx, []SendEmailParams{
+				{From: "a@acme.com", To: []string{"b@example.com"}, Cc: []string{"c@example.com"}, Subject: "s", HTML: "<p>h</p>", Tags: []Tag{{Name: "kind", Value: "receipt"}}, IdempotencyKey: "ignored"},
+				{From: "news@acme.com", To: []string{"d@example.com"}, TemplateID: "tmpl_1", Variables: map[string]string{"name": "Dee"}, ScheduledAt: &at},
+			})
+		}, "POST", "/v1/emails/batch", `[{"from":"a@acme.com","to":["b@example.com"],"cc":["c@example.com"],"subject":"s","html":"<p>h</p>","tags":[{"name":"kind","value":"receipt"}]},{"from":"news@acme.com","to":["d@example.com"],"template_id":"tmpl_1","variables":{"name":"Dee"},"scheduled_at":"2026-11-02T09:00:00Z"}]`, batchJSON},
 		{"Emails.Get", func(c *Client) (any, error) { return c.Emails.Get(ctx, "msg_1") }, "GET", "/v1/emails/msg_1", "", emailJSON},
 		{"Emails.List", func(c *Client) (any, error) { return c.Emails.List(ctx, nil) }, "GET", "/v1/emails", "", listJSON(emailJSON)},
 		{"Emails.Update", func(c *Client) (any, error) {
@@ -670,7 +677,7 @@ func TestRoutes(t *testing.T) {
 			if c.Method != r.method || c.RequestURI != r.uri {
 				t.Errorf("request = %s %s, want %s %s", c.Method, c.RequestURI, r.method, r.uri)
 			}
-			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.7.0" {
+			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.8.0" {
 				t.Errorf("headers = %v", c.Header)
 			}
 			if _, ok := c.Header["Idempotency-Key"]; ok {
