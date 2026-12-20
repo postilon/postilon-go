@@ -51,7 +51,7 @@ Every method takes a `context.Context` first and returns the decoded response. `
 | `client.Segments` | `Create`, `List`, `Get`, `Update`, `Delete`, `ListContacts` |
 | `client.Topics` | `Create`, `List`, `Get`, `Update`, `Delete` |
 | `client.Broadcasts` | `Create`, `List`, `Get`, `Update`, `Delete`, `Send` (now or scheduled), `Cancel`, `Duplicate`, `Test`, `ListRecipients` |
-| `client.Automations` | `Create`, `List`, `Get`, `Update`, `Delete`, `Activate`, `Pause`, `ListRuns`, `GetRun`, `CancelRun` |
+| `client.Automations` | `Create`, `List`, `Get`, `Update`, `Delete`, `Activate`, `Pause`, `TestStep`, `ListRuns`, `GetRun`, `CancelRun` |
 | `client.Events` | `Send`, `Create`, `List`, `Get`, `Update` (the schema), `Delete` |
 | `client.Marketing` | `Usage`, `GetSettings`, `UpdateSettings` (the postal address broadcasts show) |
 | `client.Analytics` | `Get` (emails per day, rates, sender domains and bounces) |
@@ -226,7 +226,33 @@ res, err := client.Events.Send(ctx, &postilon.SendEventParams{
 // res.RunsStarted: the runs it started
 ```
 
-Steps take their `Config` as JSON, such as ``json.RawMessage(`{"duration": "3 days"}`)`` for a `delay`.
+Steps take their `Config` as JSON, such as ``json.RawMessage(`{"duration": "3 days"}`)`` for a `delay`. A condition can split the run into [branches](https://postilon.com/docs/automations#branches), and `TestStep` sends one email step, in any branch, as a test:
+
+```go
+steps := []postilon.AutomationStep{{
+	Key:    "is_pro",
+	Type:   "condition",
+	Config: json.RawMessage(`{"type": "rule", "field": "event.plan", "operator": "eq", "value": "pro"}`),
+	Branches: &postilon.AutomationStepBranches{
+		ConditionMet: []postilon.AutomationStep{{Key: "pro_welcome", Type: "send_email", Config: json.RawMessage(`{"from": "Acme <hello@news.acme.com>", "subject": "Welcome to Pro", "html": "<p>…</p>"}`)}},
+		ConditionNotMet: []postilon.AutomationStep{
+			{Key: "wait", Type: "delay", Config: json.RawMessage(`{"duration": "3 days"}`)},
+			{Key: "upgrade", Type: "send_email", Config: json.RawMessage(`{"from": "Acme <hello@news.acme.com>", "subject": "Three things Pro does", "html": "<p>…</p>"}`)},
+		},
+	},
+}}
+a, err := client.Automations.Create(ctx, &postilon.CreateAutomationParams{
+	Name:    "Welcome series",
+	Trigger: &postilon.AutomationTrigger{Type: "event", EventName: "user.created"},
+	Steps:   steps,
+})
+_, err = client.Automations.TestStep(ctx, a.ID, "upgrade", &postilon.TestAutomationStepParams{
+	To:      []string{"you@acme.com"},
+	Payload: map[string]any{"plan": "free"},
+})
+```
+
+A run's steps give the `Branch` each condition with branches took.
 
 ## API keys and credits
 

@@ -28,7 +28,7 @@ import (
 
 const (
 	// Version is the version of this package.
-	Version = "1.2.0"
+	Version = "1.3.0"
 	// DefaultBaseURL is the address of the Postilon API.
 	DefaultBaseURL = "https://api.postilon.com"
 
@@ -1016,6 +1016,12 @@ func (r *Automations) Activate(ctx context.Context, automationID string) (*Autom
 // Pause stops new runs; runs in progress wait at their step until it is active again.
 func (r *Automations) Pause(ctx context.Context, automationID string) (*Automation, error) {
 	return do[Automation](ctx, r.c, http.MethodPost, automationPath(automationID)+"/pause", nil, nil)
+}
+
+// TestStep sends a send_email step, in any branch, as it stands to up to 5 addresses, with
+// [Test] before the subject.
+func (r *Automations) TestStep(ctx context.Context, automationID, stepKey string, params *TestAutomationStepParams) (*TestBroadcastResponse, error) {
+	return do[TestBroadcastResponse](ctx, r.c, http.MethodPost, automationPath(automationID)+"/steps/"+pathID(stepKey)+"/test", nil, params)
 }
 
 // ListRuns returns an automation's runs, newest first. params may be nil.

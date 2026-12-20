@@ -1047,7 +1047,7 @@ type TestBroadcastParams struct {
 	To []string `json:"to"`
 }
 
-// TestBroadcastResponse is the answer to Broadcasts.Test.
+// TestBroadcastResponse is the answer to Broadcasts.Test and Automations.TestStep.
 type TestBroadcastResponse struct {
 	Sent     int      `json:"sent"`
 	EmailIDs []string `json:"email_ids"`
@@ -1086,6 +1086,16 @@ type AutomationStep struct {
 	Key    string          `json:"key"`
 	Type   string          `json:"type"`
 	Config json.RawMessage `json:"config"`
+	// Branches, on a condition only, sends the run on in one of two lists of steps instead of
+	// ending it when the condition is not met. Such a condition is the last step of its list.
+	Branches *AutomationStepBranches `json:"branches,omitempty"`
+}
+
+// AutomationStepBranches are a condition's two branches, nested at most 5 deep. The run ends at
+// the end of the branch it took; an empty one ends it at once.
+type AutomationStepBranches struct {
+	ConditionMet    []AutomationStep `json:"condition_met"`
+	ConditionNotMet []AutomationStep `json:"condition_not_met"`
 }
 
 // Automation sends marketing email when its trigger fires for a contact.
@@ -1167,10 +1177,20 @@ type AutomationRunStep struct {
 	// Status is completed, skipped, waiting or failed.
 	Status string `json:"status"`
 	Reason string `json:"reason,omitempty"`
+	// Branch is the branch a condition with branches took: condition_met or condition_not_met.
+	Branch string `json:"branch,omitempty"`
 	// EmailID is the email a send_email step sent.
 	EmailID     string     `json:"email_id,omitempty"`
 	StartedAt   time.Time  `json:"started_at"`
 	CompletedAt *time.Time `json:"completed_at"`
+}
+
+// TestAutomationStepParams is the body of POST /v1/automations/{id}/steps/{step_key}/test.
+type TestAutomationStepParams struct {
+	// To holds 1 to 5 addresses.
+	To []string `json:"to"`
+	// Payload is a sample event for the {{ event.<field> }} placeholders.
+	Payload map[string]any `json:"payload,omitempty"`
 }
 
 // ListAutomationRunsParams filters GET /v1/automations/{id}/runs.

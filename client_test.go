@@ -142,8 +142,8 @@ const (
 	recipientJSON       = `{"email_id":"msg_3","to":"jane@example.com","status":"delivered","sent_at":"2026-12-24T02:00:05Z"}`
 	cancelJSON          = `{"broadcast":` + broadcastJSON + `,"canceled_emails":3}`
 	broadcastTestJSON   = `{"sent":2,"email_ids":["msg_4","msg_5"]}`
-	automationJSON      = `{"id":"aut_1","name":"Welcome series","status":"active","trigger":{"type":"event","event_name":"user.created"},"steps":[{"key":"wait","type":"delay","config":{"duration":"3 days"}}],"activated_at":"2026-12-01T09:00:00Z","created_at":"2026-11-30T09:00:00Z","updated_at":"2026-12-01T09:00:00Z","stats":{"runs":10,"running":2,"completed":6,"failed":1,"cancelled":0,"skipped":1,"quota_exceeded":0,"emails":12}}`
-	runJSON             = `{"id":"run_1","automation_id":"aut_1","contact_id":"con_1","email":"jane@example.com","status":"failed","status_reason":"step_failed","current_step":"welcome","payload":{"plan":"pro"},"steps":[{"key":"welcome","type":"send_email","status":"failed","reason":"domain_not_verified","email_id":"msg_6","started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:01Z"}],"next_run_at":null,"started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:01Z","created_at":"2026-12-01T09:00:00Z"}`
+	automationJSON      = `{"id":"aut_1","name":"Welcome series","status":"active","trigger":{"type":"event","event_name":"user.created"},"steps":[{"key":"is_pro","type":"condition","config":{"type":"rule","field":"event.plan","operator":"eq","value":"pro"},"branches":{"condition_met":[{"key":"pro_welcome","type":"send_email","config":{"from":"hello@acme.com","subject":"Welcome to Pro","html":"<p>Hi</p>"}}],"condition_not_met":[{"key":"wait","type":"delay","config":{"duration":"3 days"}},{"key":"has_plan","type":"condition","config":{"type":"rule","field":"contact.plan","operator":"exists"},"branches":{"condition_met":[],"condition_not_met":[]}}]}}],"activated_at":"2026-12-01T09:00:00Z","created_at":"2026-11-30T09:00:00Z","updated_at":"2026-12-01T09:00:00Z","stats":{"runs":10,"running":2,"completed":6,"failed":1,"cancelled":0,"skipped":1,"quota_exceeded":0,"emails":12}}`
+	runJSON             = `{"id":"run_1","automation_id":"aut_1","contact_id":"con_1","email":"jane@example.com","status":"failed","status_reason":"step_failed","current_step":"welcome","payload":{"plan":"pro"},"steps":[{"key":"is_pro","type":"condition","status":"completed","branch":"condition_met","started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:00Z"},{"key":"welcome","type":"send_email","status":"failed","reason":"domain_not_verified","email_id":"msg_6","started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:01Z"}],"next_run_at":null,"started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:01Z","created_at":"2026-12-01T09:00:00Z"}`
 	customEventJSON     = `{"id":"cev_1","name":"user.created","schema":{"plan":"string"},"received_30d":12,"last_received_at":"2026-12-01T09:00:00Z","created_at":"2026-11-01T09:00:00Z","updated_at":"2026-11-02T09:00:00Z"}`
 	sendEventJSON       = `{"object":"event","event":"user.created","runs_started":1}`
 	analyticsDayJSON    = `{"date":"2026-12-01","sent":10,"delivered":9,"opened":4,"clicked":1,"bounced":1,"complained":0}`
@@ -204,7 +204,7 @@ func TestSendEmail(t *testing.T) {
 		"Content-Type":    "application/json",
 		"Accept":          "application/json",
 		"Idempotency-Key": "receipt-order-123",
-		"User-Agent":      "postilon-go/1.2.0",
+		"User-Agent":      "postilon-go/1.3.0",
 	} {
 		if got := c.Header.Get(name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
@@ -588,6 +588,9 @@ func TestRoutes(t *testing.T) {
 		{"Automations.Delete", func(c *Client) (any, error) { return nil, c.Automations.Delete(ctx, "aut_1") }, "DELETE", "/v1/automations/aut_1", "", deletedJSON},
 		{"Automations.Activate", func(c *Client) (any, error) { return c.Automations.Activate(ctx, "aut_1") }, "POST", "/v1/automations/aut_1/activate", "", automationJSON},
 		{"Automations.Pause", func(c *Client) (any, error) { return c.Automations.Pause(ctx, "aut_1") }, "POST", "/v1/automations/aut_1/pause", "", automationJSON},
+		{"Automations.TestStep", func(c *Client) (any, error) {
+			return c.Automations.TestStep(ctx, "aut_1", "upgrade", &TestAutomationStepParams{To: []string{"me@acme.com"}, Payload: map[string]any{"plan": "free"}})
+		}, "POST", "/v1/automations/aut_1/steps/upgrade/test", `{"to":["me@acme.com"],"payload":{"plan":"free"}}`, broadcastTestJSON},
 		{"Automations.ListRuns", func(c *Client) (any, error) {
 			return c.Automations.ListRuns(ctx, "aut_1", &ListAutomationRunsParams{Status: []string{"running", "failed"}, Limit: 5})
 		}, "GET", "/v1/automations/aut_1/runs?limit=5&status=running%2Cfailed", "", listJSON(runJSON)},
@@ -648,7 +651,7 @@ func TestRoutes(t *testing.T) {
 			if c.Method != r.method || c.RequestURI != r.uri {
 				t.Errorf("request = %s %s, want %s %s", c.Method, c.RequestURI, r.method, r.uri)
 			}
-			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.2.0" {
+			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.3.0" {
 				t.Errorf("headers = %v", c.Header)
 			}
 			if _, ok := c.Header["Idempotency-Key"]; ok {
@@ -1027,6 +1030,24 @@ func TestDecodedMarketingTypes(t *testing.T) {
 	}
 	if b.StatusReason != "card_required" || b.Stats == nil || b.Stats.Delivered != 38 || b.SentAt != nil || string(b.Design) != `{"blocks":[]}` {
 		t.Errorf("broadcast = %+v", b)
+	}
+
+	api.answer(200, automationJSON)
+	a, err := client.Automations.Get(ctx, "aut_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if br := a.Steps[0].Branches; br == nil || br.ConditionMet[0].Key != "pro_welcome" || br.ConditionNotMet[1].Branches == nil || br.ConditionNotMet[1].Branches.ConditionMet == nil || a.Steps[0].Branches.ConditionNotMet[0].Branches != nil {
+		t.Errorf("automation steps = %+v", a.Steps)
+	}
+
+	api.answer(200, runJSON)
+	run, err := client.Automations.GetRun(ctx, "aut_1", "run_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Steps[0].Branch != "condition_met" || run.Steps[1].Branch != "" {
+		t.Errorf("run steps = %+v", run.Steps)
 	}
 
 	api.answer(200, contactJSON)
