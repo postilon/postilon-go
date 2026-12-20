@@ -317,6 +317,8 @@ type Template struct {
 	HTMLTemplate    string             `json:"html_template"`
 	TextTemplate    string             `json:"text_template"`
 	Variables       []TemplateVariable `json:"variables"`
+	// Design belongs to the dashboard's visual editor; null for a template written as HTML.
+	Design json.RawMessage `json:"design"`
 	// Status is draft until the template is first published, then published.
 	Status      string     `json:"status"`
 	PublishedAt *time.Time `json:"published_at"`
