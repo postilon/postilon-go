@@ -29,7 +29,7 @@ email, err := client.Emails.Send(ctx, &postilon.SendEmailParams{
 // email.ID: "msg_…", email.Status: "queued"
 ```
 
-`SendEmailParams` has every field of [`POST /v1/emails`](https://postilon.com/docs/sending): `Cc`, `Bcc`, `ReplyTo`, `Headers`, `Tags`, `Attachments`, `TemplateID` with `Variables`, `ScheduledAt` and `Stream`. An attachment's `Content` is the file's bytes (the SDK sends it in Base64), or set `FileID` to a file from `client.Files.Upload`; `ContentID` shows an image inline as `cid:` in the HTML.
+`SendEmailParams` has every field of [`POST /v1/emails`](https://postilon.com/docs/sending): `Cc`, `Bcc`, `ReplyTo` (one address, or several separated by commas), `Headers`, `Tags`, `Attachments`, `TemplateID` with `Variables` or, as in Resend, `Template: &postilon.TemplateRef{ID, Variables}`, `ScheduledAt` and `Stream`. An attachment's `Content` is the file's bytes (the SDK sends it in Base64), or set `FileID` to a file from `client.Files.Upload`; `ContentID` shows an image inline as `cid:` in the HTML.
 
 Every method takes a `context.Context` first and returns the decoded response. `NewClient` takes options: `postilon.WithBaseURL("http://localhost:8080")` changes the API address, and `postilon.WithHTTPClient(h)` sends requests with your own `*http.Client` instead of one with a 30-second timeout. A client is safe for concurrent use.
 

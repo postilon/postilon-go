@@ -204,7 +204,7 @@ func TestSendEmail(t *testing.T) {
 		"Content-Type":    "application/json",
 		"Accept":          "application/json",
 		"Idempotency-Key": "receipt-order-123",
-		"User-Agent":      "postilon-go/1.8.0",
+		"User-Agent":      "postilon-go/1.9.0",
 	} {
 		if got := c.Header.Get(name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
@@ -363,6 +363,12 @@ func TestRoutes(t *testing.T) {
 				{From: "news@acme.com", To: []string{"d@example.com"}, TemplateID: "tmpl_1", Variables: map[string]string{"name": "Dee"}, ScheduledAt: &at},
 			})
 		}, "POST", "/v1/emails/batch", `[{"from":"a@acme.com","to":["b@example.com"],"cc":["c@example.com"],"subject":"s","html":"<p>h</p>","tags":[{"name":"kind","value":"receipt"}]},{"from":"news@acme.com","to":["d@example.com"],"template_id":"tmpl_1","variables":{"name":"Dee"},"scheduled_at":"2026-11-02T09:00:00Z"}]`, batchJSON},
+		{"Emails.SendBatch template", func(c *Client) (any, error) {
+			return c.Emails.SendBatch(ctx, &SendBatchParams{From: "a@acme.com", ReplyTo: "r@acme.com, s@acme.com", Template: &TemplateRef{ID: "tmpl_1"}, Batch: []BatchEmail{{To: "b@example.com", Variables: map[string]string{"name": "Bo"}}}})
+		}, "POST", "/v1/emails/batch", `{"from":"a@acme.com","reply_to":"r@acme.com, s@acme.com","template":{"id":"tmpl_1"},"batch":[{"to":"b@example.com","variables":{"name":"Bo"}}]}`, batchJSON},
+		{"Emails.SendBatchEmails template", func(c *Client) (any, error) {
+			return c.Emails.SendBatchEmails(ctx, []SendEmailParams{{From: "a@acme.com", To: []string{"b@example.com"}, ReplyTo: "r@acme.com, Ops <ops@acme.com>", Template: &TemplateRef{ID: "tmpl_1", Variables: map[string]string{"name": "Bo", "total": "9"}}}})
+		}, "POST", "/v1/emails/batch", `[{"from":"a@acme.com","to":["b@example.com"],"reply_to":"r@acme.com, Ops \u003cops@acme.com\u003e","template":{"id":"tmpl_1","variables":{"name":"Bo","total":"9"}}}]`, batchJSON},
 		{"Emails.Get", func(c *Client) (any, error) { return c.Emails.Get(ctx, "msg_1") }, "GET", "/v1/emails/msg_1", "", emailJSON},
 		{"Emails.List", func(c *Client) (any, error) { return c.Emails.List(ctx, nil) }, "GET", "/v1/emails", "", listJSON(emailJSON)},
 		{"Emails.Update", func(c *Client) (any, error) {
@@ -677,7 +683,7 @@ func TestRoutes(t *testing.T) {
 			if c.Method != r.method || c.RequestURI != r.uri {
 				t.Errorf("request = %s %s, want %s %s", c.Method, c.RequestURI, r.method, r.uri)
 			}
-			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.8.0" {
+			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.9.0" {
 				t.Errorf("headers = %v", c.Header)
 			}
 			if _, ok := c.Header["Idempotency-Key"]; ok {

@@ -56,17 +56,21 @@ type SendEmailParams struct {
 	To   []string `json:"to"`
 	Cc   []string `json:"cc,omitempty"`
 	Bcc  []string `json:"bcc,omitempty"`
-	// Subject is required unless TemplateID is set.
+	// Subject is required unless a template is set.
 	Subject string `json:"subject,omitempty"`
 	HTML    string `json:"html,omitempty"`
 	Text    string `json:"text,omitempty"`
+	// ReplyTo is one address, or up to 10 separated by commas, as in
+	// "help@acme.com, Ops <ops@acme.com>" (the form Email.ReplyTo has).
 	ReplyTo string `json:"reply_to,omitempty"`
 	// TemplateID renders the template's published version.
 	TemplateID string `json:"template_id,omitempty"`
 	// Variables fills {{ variable }} placeholders. A template's number variable takes a string
 	// that is a number, such as "19.90".
-	Variables   map[string]string `json:"variables,omitempty"`
-	Attachments []Attachment      `json:"attachments,omitempty"`
+	Variables map[string]string `json:"variables,omitempty"`
+	// Template is Resend's form of TemplateID and Variables; set one form or the other.
+	Template    *TemplateRef `json:"template,omitempty"`
+	Attachments []Attachment `json:"attachments,omitempty"`
 	// Headers are extra email headers, such as X-Entity-Ref-ID.
 	Headers map[string]string `json:"headers,omitempty"`
 	Tags    []Tag             `json:"tags,omitempty"`
@@ -81,6 +85,13 @@ type SendEmailParams struct {
 	// same key and body returns the original response instead of sending again; the same key
 	// with a different body fails with 409 idempotency_key_reused.
 	IdempotencyKey string `json:"-"`
+}
+
+// TemplateRef is a template to send with, as Resend's template field: a Postilon template ID and
+// its variables.
+type TemplateRef struct {
+	ID        string            `json:"id"`
+	Variables map[string]string `json:"variables,omitempty"`
 }
 
 // SendEmailResponse is the answer to Emails.Send.
@@ -107,11 +118,15 @@ type BatchEmail struct {
 
 // SendBatchParams is the body of POST /v1/emails/batch.
 type SendBatchParams struct {
-	From       string `json:"from"`
+	From string `json:"from"`
+	// ReplyTo is one address, or up to 10 separated by commas, for every email.
+	ReplyTo    string `json:"reply_to,omitempty"`
 	Subject    string `json:"subject,omitempty"`
 	HTML       string `json:"html,omitempty"`
 	Text       string `json:"text,omitempty"`
 	TemplateID string `json:"template_id,omitempty"`
+	// Template is Resend's form of TemplateID, with only its ID: the variables go on each BatchEmail.
+	Template *TemplateRef `json:"template,omitempty"`
 	// Stream is the sending stream of the whole batch; empty means the API key's stream, else
 	// transactional.
 	Stream string `json:"stream,omitempty"`
