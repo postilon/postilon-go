@@ -38,7 +38,7 @@ Every method takes a `context.Context` first and returns the decoded response. `
 | Field | Methods |
 | --- | --- |
 | `client.Emails` | `Send`, `SendBatchEmails` (up to 100 whole emails, as Resend's batch send; no attachments), `SendBatch` (up to 100 recipients of shared content), both all or nothing, `Get`, `List`, `Update` (reschedule a scheduled email), `Cancel` (a queued or scheduled email), `ExportCSV` (every email, as CSV) |
-| `client.Domains` | `Create`, `List`, `Get`, `Verify` (check DNS now), `Update` (tracking, inbound), `Delete`, `GetTracking`, `SetTracking`, `VerifyTracking`, `DeleteTracking` (a custom tracking subdomain) |
+| `client.Domains` | `Create` (with Resend's `CustomReturnPath`), `List`, `Get`, `Verify` (check DNS now), `Update` (tracking, inbound), `Delete`, `GetTracking`, `SetTracking`, `VerifyTracking`, `DeleteTracking` (a custom tracking subdomain) |
 | `client.Templates` | `Create`, `List`, `Get`, `Update` (the draft), `Publish`, `Duplicate`, `Delete` |
 | `client.Files` | `Upload`, `List`, `Delete` |
 | `client.Suppressions` | `List`, `Create` (in every stream, or one), `Delete` |
@@ -100,7 +100,7 @@ _, err = client.Emails.Send(ctx, &postilon.SendEmailParams{
 })
 ```
 
-A declared variable without a fallback must be sent (`422 missing_template_variable`), and a `number` variable takes a string that is a number (`422 invalid_template_variable`). Sending with a template never published fails with `422 template_not_published`. `Duplicate` copies the draft into a new draft template named "… (copy)".
+A declared variable without a fallback must be sent (`422 missing_template_variable`), and a `number` variable takes a string that is a number (`422 invalid_template_variable`). Sending with a template never published fails with `422 template_not_published`. `Duplicate` copies the draft into a new draft template named "… (copy)". A template's optional `Alias` (such as `reset-password`; in `UpdateTemplateParams`, `postilon.String("")` removes it) works wherever its ID does: in `TemplateID`, `Template.ID` and every `client.Templates` method.
 
 ## Streams
 

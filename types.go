@@ -63,7 +63,7 @@ type SendEmailParams struct {
 	// ReplyTo is one address, or up to 10 separated by commas, as in
 	// "help@acme.com, Ops <ops@acme.com>" (the form Email.ReplyTo has).
 	ReplyTo string `json:"reply_to,omitempty"`
-	// TemplateID renders the template's published version.
+	// TemplateID renders the template's published version; it is the template's ID or alias.
 	TemplateID string `json:"template_id,omitempty"`
 	// Variables fills {{ variable }} placeholders. A template's number variable takes a string
 	// that is a number, such as "19.90".
@@ -87,9 +87,10 @@ type SendEmailParams struct {
 	IdempotencyKey string `json:"-"`
 }
 
-// TemplateRef is a template to send with, as Resend's template field: a Postilon template ID and
-// its variables.
+// TemplateRef is a template to send with, as Resend's template field: a Postilon template ID or
+// alias and its variables.
 type TemplateRef struct {
+	// ID is the template's ID or its alias.
 	ID        string            `json:"id"`
 	Variables map[string]string `json:"variables,omitempty"`
 }
@@ -271,6 +272,9 @@ type Domain struct {
 // CreateDomainParams is the body of POST /v1/domains.
 type CreateDomainParams struct {
 	DomainName string `json:"domain_name"`
+	// CustomReturnPath is the return path's subdomain, as in Resend ("send" makes it
+	// send.<domain>); empty means bounces. It cannot be changed once the domain is added.
+	CustomReturnPath string `json:"custom_return_path,omitempty"`
 }
 
 // UpdateDomainParams changes a domain. Nil fields are left as they are.
@@ -327,9 +331,11 @@ type SetTrackingDomainParams struct {
 // Template is a stored subject, HTML and text with {{ variable }} placeholders. Its fields are
 // the draft; emails are sent with the version last published (Templates.Publish).
 type Template struct {
-	ID              string             `json:"id"`
-	WorkspaceID     string             `json:"workspace_id"`
-	Name            string             `json:"name"`
+	ID          string `json:"id"`
+	WorkspaceID string `json:"workspace_id"`
+	Name        string `json:"name"`
+	// Alias works wherever the template's ID does; nil for none.
+	Alias           *string            `json:"alias"`
 	SubjectTemplate string             `json:"subject_template"`
 	HTMLTemplate    string             `json:"html_template"`
 	TextTemplate    string             `json:"text_template"`
@@ -361,7 +367,10 @@ type TemplateVariable struct {
 
 // CreateTemplateParams is the body of POST /v1/templates. Name is required.
 type CreateTemplateParams struct {
-	Name            string `json:"name"`
+	Name string `json:"name"`
+	// Alias is unique in the workspace (409 template_alias_taken): 1 to 64 lowercase letters,
+	// digits, hyphens and underscores, such as reset-password.
+	Alias           string `json:"alias,omitempty"`
 	SubjectTemplate string `json:"subject_template,omitempty"`
 	HTMLTemplate    string `json:"html_template,omitempty"`
 	TextTemplate    string `json:"text_template,omitempty"`
@@ -373,10 +382,12 @@ type CreateTemplateParams struct {
 
 // UpdateTemplateParams changes a template's draft. Empty fields keep their current value.
 type UpdateTemplateParams struct {
-	Name            string `json:"name,omitempty"`
-	SubjectTemplate string `json:"subject_template,omitempty"`
-	HTMLTemplate    string `json:"html_template,omitempty"`
-	TextTemplate    string `json:"text_template,omitempty"`
+	Name string `json:"name,omitempty"`
+	// Alias replaces the alias; nil keeps it and a pointer to "" removes it.
+	Alias           *string `json:"alias,omitempty"`
+	SubjectTemplate string  `json:"subject_template,omitempty"`
+	HTMLTemplate    string  `json:"html_template,omitempty"`
+	TextTemplate    string  `json:"text_template,omitempty"`
 	// Variables replaces the list; nil and empty keep it.
 	Variables []TemplateVariable `json:"variables,omitempty"`
 	// Design replaces the visual editor's design; nil keeps it, unless HTMLTemplate is set, and
