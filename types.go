@@ -537,9 +537,15 @@ type Webhook struct {
 	// SigningSecret (whsec_…) is the key for VerifyWebhookSignature.
 	SigningSecret string `json:"signing_secret"`
 	// SubscribedEvents lists event types, or "*" for every type, including those added later.
-	SubscribedEvents []string  `json:"subscribed_events"`
-	IsActive         bool      `json:"is_active"`
-	CreatedAt        time.Time `json:"created_at"`
+	SubscribedEvents []string `json:"subscribed_events"`
+	IsActive         bool     `json:"is_active"`
+	// FailingSince is when the endpoint's current run of failed deliveries began; nil after a
+	// 2xx. Postilon turns it off after three days.
+	FailingSince *time.Time `json:"failing_since,omitempty"`
+	// DisabledReason says why Postilon turned the endpoint off; empty while it is on or when a
+	// member turned it off.
+	DisabledReason string    `json:"disabled_reason,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 // CreateWebhookParams is the body of POST /v1/webhooks.

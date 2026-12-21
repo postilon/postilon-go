@@ -111,7 +111,7 @@ const (
 	templateJSON     = `{"id":"tmpl_1","workspace_id":"ws_1","name":"Welcome","alias":"welcome","subject_template":"Hi {{ name }}","html_template":"<p>Hi {{ name }}</p>","text_template":"Hi {{ name }}","variables":[{"key":"name","type":"string","fallback_value":"there"},{"key":"total","type":"number","fallback_value":19.9},{"key":"code","type":"string","fallback_value":null}],"design":{"blocks":[]},"status":"published","published_at":"2026-10-26T08:00:00Z","has_unpublished_versions":true,"updated_at":"2026-10-26T09:00:00Z","created_at":"2026-10-25T09:00:00Z"}`
 	fileJSON         = `{"id":"file_1","workspace_id":"ws_1","filename":"a.pdf","content_type":"application/pdf","size_bytes":5,"expires_at":"2026-11-25T09:00:00Z","created_at":"2026-10-25T09:00:00Z"}`
 	suppressionJSON  = `{"id":"sup_1","workspace_id":"ws_1","email_address":"jane@example.com","reason":"complaint","stream":"marketing","source_email_id":"msg_1","created_at":"2026-10-25T09:00:00Z"}`
-	webhookJSON      = `{"id":"wh_1","workspace_id":"ws_1","url":"https://acme.com/hook","description":"Bounces","signing_secret":"whsec_abc","subscribed_events":["email.bounced"],"is_active":true,"created_at":"2026-10-25T09:00:00Z"}`
+	webhookJSON      = `{"id":"wh_1","workspace_id":"ws_1","url":"https://acme.com/hook","description":"Bounces","signing_secret":"whsec_abc","subscribed_events":["email.bounced"],"is_active":false,"failing_since":"2026-12-18T03:02:30Z","disabled_reason":"Every delivery since December 18, 2026 03:02 UTC failed (the last: endpoint answered HTTP 429), so Postilon turned this endpoint off.","created_at":"2026-10-25T09:00:00Z"}`
 	deliveryJSON     = `{"id":"whd_1","webhook_id":"wh_1","workspace_id":"ws_1","url":"https://acme.com/hook","event_type":"webhook.test","payload":"{\"type\":\"webhook.test\"}","signature":"t=1761386403,v1=00","response_status":500,"attempt_count":2,"status":"pending","next_attempt_at":"2026-10-25T09:02:00Z","last_error":"HTTP 500","created_at":"2026-10-25T09:00:00Z"}`
 	inboundJSON      = `{"id":"inb_1","workspace_id":"ws_1","domain_id":"dom_1","envelope_from":"jane@example.com","recipient":"support@reply.acme.com","remote_ip":"203.0.113.5","from":"Jane <jane@example.com>","to":["support@reply.acme.com"],"cc":["team@reply.acme.com"],"reply_to":"jane@example.com","subject":"Re: Receipt","message_id":"<a@example.com>","in_reply_to":"<msg_1@acme.com>","references":"<msg_1@acme.com>","text":"Thanks","html":"<p>Thanks</p>","headers":{"Subject":["Re: Receipt"]},"attachments":[{"filename":"logo.png","content_type":"image/png","size":48213,"content_id":"logo"}],"size_bytes":51234,"spf":"pass","dkim":"pass","dmarc":"fail","spam":true,"credits_used":1,"content_purged_at":"2026-11-26T09:00:00Z","created_at":"2026-10-27T09:00:00Z"}`
 	streamJSON       = `{"name":"receipts","description":"Order receipts","default":false,"created_at":"2026-11-05T09:00:00Z"}`
@@ -204,7 +204,7 @@ func TestSendEmail(t *testing.T) {
 		"Content-Type":    "application/json",
 		"Accept":          "application/json",
 		"Idempotency-Key": "receipt-order-123",
-		"User-Agent":      "postilon-go/1.10.0",
+		"User-Agent":      "postilon-go/1.10.1",
 	} {
 		if got := c.Header.Get(name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
@@ -693,7 +693,7 @@ func TestRoutes(t *testing.T) {
 			if c.Method != r.method || c.RequestURI != r.uri {
 				t.Errorf("request = %s %s, want %s %s", c.Method, c.RequestURI, r.method, r.uri)
 			}
-			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.10.0" {
+			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.10.1" {
 				t.Errorf("headers = %v", c.Header)
 			}
 			if _, ok := c.Header["Idempotency-Key"]; ok {
