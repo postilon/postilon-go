@@ -1025,6 +1025,9 @@ type Webhook struct {
 	// Batch is whether events are collected for a few seconds and sent as an array of up to 100
 	// in one request.
 	Batch bool `json:"batch"`
+	// HeaderNames are the names of the headers you add to its requests, sorted. Their values are not
+	// shown again.
+	HeaderNames []string `json:"header_names"`
 	// FailingSince is when the endpoint's current run of failed deliveries began; nil after a
 	// 2xx. Postilon turns it off after three days.
 	FailingSince *time.Time `json:"failing_since,omitempty"`
@@ -1045,6 +1048,9 @@ type CreateWebhookParams struct {
 	// Batch collects events for up to 5 seconds and posts an array of up to 100 events
 	// ([]WebhookEvent) in one request.
 	Batch bool `json:"batch,omitempty"`
+	// Headers are up to 10 headers for every request to the endpoint, such as DD-API-KEY. They are
+	// kept encrypted.
+	Headers map[string]string `json:"headers,omitempty"`
 }
 
 // UpdateWebhookParams changes a webhook. Nil and empty fields are left as they are.
@@ -1054,6 +1060,9 @@ type UpdateWebhookParams struct {
 	SubscribedEvents []string `json:"subscribed_events,omitempty"`
 	IsActive         *bool    `json:"is_active,omitempty"`
 	Batch            *bool    `json:"batch,omitempty"`
+	// Headers are added or replaced by name; nil removes one, and the others stay. A URL with another
+	// host needs every value again.
+	Headers map[string]*string `json:"headers,omitempty"`
 }
 
 // WebhookDelivery is one attempt to deliver an event, retried until it succeeds or fails.
