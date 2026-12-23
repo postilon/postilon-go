@@ -528,9 +528,13 @@ type Domain struct {
 	InboundRecord *DNSRecord `json:"inbound_record,omitempty"`
 	// DNSProvider is who hosts the domain's DNS, such as Cloudflare or Route 53, detected from its
 	// NS records (Other when not recognized); empty until detected.
-	DNSProvider string     `json:"dns_provider"`
-	VerifiedAt  *time.Time `json:"verified_at,omitempty"`
-	CreatedAt   time.Time  `json:"created_at"`
+	DNSProvider string `json:"dns_provider"`
+	// VerifiedElsewhere: another workspace has this domain verified. It moves here once this
+	// workspace's records replace theirs in DNS and Domains.Verify finds them. Set on a single domain
+	// that is not verified yet.
+	VerifiedElsewhere bool       `json:"verified_elsewhere,omitempty"`
+	VerifiedAt        *time.Time `json:"verified_at,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
 }
 
 // CreateDomainParams is the body of POST /v1/domains.
@@ -1524,6 +1528,9 @@ type Contact struct {
 	Email     string `json:"email"`
 	FirstName string `json:"first_name"`
 	LastName  string `json:"last_name"`
+	// Language is a language tag such as id or pt-BR, which chooses the translation of a broadcast or
+	// automation email; empty when not known.
+	Language string `json:"language"`
 	// Unsubscribed stops every broadcast to the contact.
 	Unsubscribed bool           `json:"unsubscribed"`
 	Properties   map[string]any `json:"properties"`
@@ -1549,9 +1556,11 @@ type TopicSubscription struct {
 
 // CreateContactParams is the body of POST /v1/contacts.
 type CreateContactParams struct {
-	Email        string `json:"email"`
-	FirstName    string `json:"first_name,omitempty"`
-	LastName     string `json:"last_name,omitempty"`
+	Email     string `json:"email"`
+	FirstName string `json:"first_name,omitempty"`
+	LastName  string `json:"last_name,omitempty"`
+	// Language is a language tag such as id or pt-BR.
+	Language     string `json:"language,omitempty"`
 	Unsubscribed bool   `json:"unsubscribed,omitempty"`
 	// Properties are values of the workspace's contact properties, such as {"plan": "pro"}.
 	Properties map[string]any      `json:"properties,omitempty"`
@@ -1563,8 +1572,10 @@ type CreateContactParams struct {
 
 // UpdateContactParams changes a contact. Nil and empty fields are left as they are.
 type UpdateContactParams struct {
-	FirstName    *string `json:"first_name,omitempty"`
-	LastName     *string `json:"last_name,omitempty"`
+	FirstName *string `json:"first_name,omitempty"`
+	LastName  *string `json:"last_name,omitempty"`
+	// Language is a language tag such as id or pt-BR; empty removes it.
+	Language     *string `json:"language,omitempty"`
 	Unsubscribed *bool   `json:"unsubscribed,omitempty"`
 	// Properties are merged into the contact's; a nil value removes one.
 	Properties map[string]any      `json:"properties,omitempty"`
@@ -1625,6 +1636,7 @@ type ImportColumnMap struct {
 	Email        string            `json:"email"`
 	FirstName    string            `json:"first_name,omitempty"`
 	LastName     string            `json:"last_name,omitempty"`
+	Language     string            `json:"language,omitempty"`
 	Unsubscribed string            `json:"unsubscribed,omitempty"`
 	Properties   map[string]string `json:"properties,omitempty"`
 }
@@ -1636,7 +1648,7 @@ type ImportContactsParams struct {
 	// Content is the CSV file, with a header row; up to 20 MB.
 	Content []byte
 	// ColumnMap names the columns to read. Without it, columns named email, first_name,
-	// last_name, unsubscribed or a property key are read.
+	// last_name, language, unsubscribed or a property key are read.
 	ColumnMap *ImportColumnMap
 	// OnConflict is upsert (update existing contacts, the default) or skip.
 	OnConflict string
@@ -1890,13 +1902,15 @@ type Broadcast struct {
 	// the winner did not go to the rest of the segment.
 	StatusReason string `json:"status_reason"`
 	// ABTest is nil without an A/B test.
-	ABTest      *BroadcastABTest `json:"ab_test"`
-	ScheduledAt *time.Time       `json:"scheduled_at"`
-	SentAt      *time.Time       `json:"sent_at"`
-	Recipients  int              `json:"recipients"`
-	CreatedAt   time.Time        `json:"created_at"`
-	UpdatedAt   time.Time        `json:"updated_at"`
-	Stats       *BroadcastStats  `json:"stats,omitempty"`
+	ABTest *BroadcastABTest `json:"ab_test"`
+	// Translations are the content in other languages.
+	Translations []ContentTranslation `json:"translations"`
+	ScheduledAt  *time.Time           `json:"scheduled_at"`
+	SentAt       *time.Time           `json:"sent_at"`
+	Recipients   int                  `json:"recipients"`
+	CreatedAt    time.Time            `json:"created_at"`
+	UpdatedAt    time.Time            `json:"updated_at"`
+	Stats        *BroadcastStats      `json:"stats,omitempty"`
 }
 
 // BroadcastStats counts a sent broadcast's emails by outcome.
@@ -1914,35 +1928,84 @@ type BroadcastStats struct {
 	Canceled      int `json:"canceled"`
 }
 
-// BroadcastABTest is version B of a broadcast and how it is tested: a sample of the segment gets
-// version A (the broadcast's own subject, preview text and content) or B, half each, and the better
-// one goes to the rest.
+// ABVersion is what a version of an A/B test has of its own; an empty field is the same as version A's.
+type ABVersion struct {
+	// From is another sender, on a verified domain.
+	From        string `json:"from,omitempty"`
+	Subject     string `json:"subject,omitempty"`
+	PreviewText string `json:"preview_text,omitempty"`
+	// HTML and Text are its content, with an unsubscribe link; both empty is version A's.
+	HTML string `json:"html,omitempty"`
+	Text string `json:"text,omitempty"`
+	// Design is the visual editor's design of HTML.
+	Design json.RawMessage `json:"design,omitempty"`
+}
+
+// BroadcastABTest is version B of a broadcast, up to two more, and how they are tested: a sample of
+// the segment gets version A (the broadcast's own sender, subject, preview text and content) or
+// another version, in equal shares, and the best one goes to the rest.
 type BroadcastABTest struct {
+	// From is empty when it is the same as version A's.
+	From        string `json:"from,omitempty"`
 	Subject     string `json:"subject"`
 	PreviewText string `json:"preview_text"`
 	// HTML, Text and Design are empty when they are the same as version A's, and in Broadcasts.List.
-	HTML          string          `json:"html"`
-	Text          string          `json:"text"`
-	Design        json.RawMessage `json:"design"`
-	SamplePercent int             `json:"sample_percent"`
-	Metric        string          `json:"metric"`
-	WaitHours     int             `json:"wait_hours"`
+	HTML   string          `json:"html"`
+	Text   string          `json:"text"`
+	Design json.RawMessage `json:"design"`
+	// MoreVersions are versions C and D.
+	MoreVersions  []ABVersion `json:"more_versions,omitempty"`
+	SamplePercent int         `json:"sample_percent"`
+	Metric        string      `json:"metric"`
+	WaitHours     int         `json:"wait_hours"`
 	// WinnerAt is when the winner is chosen, once the test is sent; the broadcast is sending until then.
 	WinnerAt *time.Time `json:"winner_at"`
-	// Winner is a or b once chosen.
+	// Winner is a, b, c or d once chosen.
 	Winner string `json:"winner"`
-	// Stats count the test's own emails; only Broadcasts.Get has them.
-	Stats *BroadcastABTestStats `json:"stats,omitempty"`
+	// Stats count the test's own emails; only Broadcasts.Get has them, and Result.
+	Stats  *BroadcastABTestStats `json:"stats,omitempty"`
+	Result *ABTestResult         `json:"result,omitempty"`
 }
 
-// BroadcastABTestStats counts the emails of each version in an A/B test.
+// BroadcastABTestStats counts the emails of each version in an A/B test; C and D are nil without
+// these versions.
 type BroadcastABTestStats struct {
-	A BroadcastStats `json:"a"`
-	B BroadcastStats `json:"b"`
+	A BroadcastStats  `json:"a"`
+	B BroadcastStats  `json:"b"`
+	C *BroadcastStats `json:"c,omitempty"`
+	D *BroadcastStats `json:"d,omitempty"`
+}
+
+// ABTestResult is which version leads an A/B test, and how sure that is.
+type ABTestResult struct {
+	// Leader is a, b, c or d.
+	Leader string `json:"leader"`
+	// Confidence is how unlikely it is that the lead is chance, in percent up to 99.9; nil while there
+	// are too few emails to tell.
+	Confidence *float64 `json:"confidence"`
+	// Significant: the confidence is 95 or more.
+	Significant bool `json:"significant"`
+}
+
+// ContentTranslation is a broadcast's, or an automation email's, content in another language. A
+// contact gets the one in their language, else in the wider language (pt for pt-BR), else the main
+// content. An empty field is the same as in the main content.
+type ContentTranslation struct {
+	// Language is a language tag such as id or pt-BR.
+	Language    string `json:"language"`
+	Subject     string `json:"subject,omitempty"`
+	PreviewText string `json:"preview_text,omitempty"`
+	// HTML and Text need an unsubscribe link; both empty is the main content.
+	HTML string `json:"html,omitempty"`
+	Text string `json:"text,omitempty"`
+	// Design is the visual editor's design of HTML.
+	Design json.RawMessage `json:"design,omitempty"`
 }
 
 // BroadcastABTestParams adds an A/B test to a broadcast. Zero fields take their default.
 type BroadcastABTestParams struct {
+	// From is version B's sender, on a verified domain; empty is the same as version A's.
+	From string `json:"from,omitempty"`
 	// Subject and PreviewText are version B's; empty is the same as version A's.
 	Subject     string `json:"subject,omitempty"`
 	PreviewText string `json:"preview_text,omitempty"`
@@ -1952,10 +2015,12 @@ type BroadcastABTestParams struct {
 	Text string `json:"text,omitempty"`
 	// Design is the visual editor's design of version B's HTML.
 	Design json.RawMessage `json:"design,omitempty"`
-	// SamplePercent is how much of the segment the test goes to, 10 to 100; 20 by default. With 100,
-	// all of it gets A or B.
+	// MoreVersions are versions C and D.
+	MoreVersions []ABVersion `json:"more_versions,omitempty"`
+	// SamplePercent is how much of the segment the test goes to, 10 to 100; 20 by default. 100 tests on
+	// all of it, without a winner.
 	SamplePercent int `json:"sample_percent,omitempty"`
-	// Metric is what the better version has more of: opened (the default) or clicked.
+	// Metric: the winner has the higher rate of it, opened (the default) or clicked.
 	Metric string `json:"metric,omitempty"`
 	// WaitHours is from the test to choosing the winner, 1 to 72; 4 by default.
 	WaitHours int `json:"wait_hours,omitempty"`
@@ -1977,6 +2042,8 @@ type CreateBroadcastParams struct {
 	Text    string                 `json:"text,omitempty"`
 	Design  json.RawMessage        `json:"design,omitempty"`
 	ABTest  *BroadcastABTestParams `json:"ab_test,omitempty"`
+	// Translations are the content in up to 20 other languages; not together with ABTest.
+	Translations []ContentTranslation `json:"translations,omitempty"`
 	// Send sends the broadcast at once, or at ScheduledAt, instead of keeping a draft.
 	Send        bool       `json:"send,omitempty"`
 	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
@@ -1999,6 +2066,8 @@ type UpdateBroadcastParams struct {
 	ABTest *BroadcastABTestParams `json:"ab_test,omitempty"`
 	// RemoveABTest removes the A/B test; ABTest is then ignored.
 	RemoveABTest bool `json:"-"`
+	// Translations replaces all of them; an empty list removes them. Not together with ABTest.
+	Translations *[]ContentTranslation `json:"translations,omitempty"`
 }
 
 // MarshalJSON sends ab_test as null for RemoveABTest.
@@ -2095,12 +2164,13 @@ type AddToSegmentStepConfig struct {
 
 // ContactUpdateStepConfig is the Config of a contact_update step: the fields that are set change
 // the contact as Contacts.Update does, at least one to activate. Each property must be defined,
-// with a value of its type, or be an AutomationVariable. To set FirstName, LastName or
-// Unsubscribed from a variable, marshal a map instead, such as
+// with a value of its type, or be an AutomationVariable. To set FirstName, LastName, Language
+// or Unsubscribed from a variable, marshal a map instead, such as
 // map[string]any{"first_name": AutomationVariable{Var: "event.first_name"}}.
 type ContactUpdateStepConfig struct {
 	FirstName    *string `json:"first_name,omitempty"`
 	LastName     *string `json:"last_name,omitempty"`
+	Language     *string `json:"language,omitempty"`
 	Unsubscribed *bool   `json:"unsubscribed,omitempty"`
 	// Properties are merged into the contact's; a nil value removes one.
 	Properties map[string]any `json:"properties,omitempty"`
@@ -2180,6 +2250,18 @@ type Automation struct {
 	UpdatedAt   time.Time       `json:"updated_at"`
 	// Stats is set by Automations.Get.
 	Stats *AutomationStats `json:"stats,omitempty"`
+	// ABTests are the results of each A/B test in the steps, since its versions last changed; set by
+	// Automations.Get.
+	ABTests []AutomationABTest `json:"ab_tests,omitempty"`
+}
+
+// AutomationABTest is how the versions of a send_email step do.
+type AutomationABTest struct {
+	// Key is the step's.
+	Key    string               `json:"key"`
+	Metric string               `json:"metric"`
+	Stats  BroadcastABTestStats `json:"stats"`
+	Result ABTestResult         `json:"result"`
 }
 
 // AutomationStats counts an automation's runs by status, and the emails it sent.
@@ -2297,6 +2379,7 @@ type AutomationRunStep struct {
 type ContactChanges struct {
 	FirstName    *string `json:"first_name,omitempty"`
 	LastName     *string `json:"last_name,omitempty"`
+	Language     *string `json:"language,omitempty"`
 	Unsubscribed *bool   `json:"unsubscribed,omitempty"`
 	// Properties holds the properties that changed; a removed one is nil.
 	Properties map[string]any `json:"properties,omitempty"`
