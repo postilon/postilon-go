@@ -935,9 +935,17 @@ type ForwardingRule struct {
 	// FromContains must be in the sender's name or address, in any case. Empty: any sender.
 	FromContains string `json:"from_contains"`
 	// SubjectContains must be in the subject, in any case. Empty: any subject.
-	SubjectContains string   `json:"subject_contains"`
-	ForwardTo       []string `json:"forward_to"`
-	Enabled         bool     `json:"enabled"`
+	SubjectContains string `json:"subject_contains"`
+	// HeaderName is another header the email must have, with HeaderContains in one of its values, in
+	// any case. Empty: none.
+	HeaderName     string `json:"header_name"`
+	HeaderContains string `json:"header_contains"`
+	// Regex reads the three texts as regular expressions.
+	Regex     bool     `json:"regex"`
+	ForwardTo []string `json:"forward_to"`
+	// WebhookID (wh_…) gets email.received for the emails the rule takes; nil without one.
+	WebhookID *string `json:"webhook_id"`
+	Enabled   bool    `json:"enabled"`
 	// Receiving is false when the recipient is no longer on an inbound domain.
 	Receiving bool      `json:"receiving"`
 	CreatedAt time.Time `json:"created_at"`
@@ -951,8 +959,17 @@ type CreateForwardingRuleParams struct {
 	// whose subject, contain them, in any case.
 	FromContains    string `json:"from_contains,omitempty"`
 	SubjectContains string `json:"subject_contains,omitempty"`
-	// ForwardTo has 1 to 5 addresses; each gets its own copy.
-	ForwardTo []string `json:"forward_to"`
+	// HeaderName, such as List-Id, limits the rule to emails with that header, and HeaderContains to
+	// those with the text in one of its values, in any case.
+	HeaderName     string `json:"header_name,omitempty"`
+	HeaderContains string `json:"header_contains,omitempty"`
+	// Regex reads the three texts as regular expressions (RE2), in any case.
+	Regex bool `json:"regex,omitempty"`
+	// ForwardTo has up to 5 addresses; each gets its own copy. A rule needs them, a WebhookID, or both.
+	ForwardTo []string `json:"forward_to,omitempty"`
+	// WebhookID is a webhook that gets email.received for the emails the rule takes, whichever events
+	// it is subscribed to.
+	WebhookID string `json:"webhook_id,omitempty"`
 	// Enabled is true when nil.
 	Enabled *bool `json:"enabled,omitempty"`
 }
@@ -960,10 +977,16 @@ type CreateForwardingRuleParams struct {
 // UpdateForwardingRuleParams changes the fields that are set.
 type UpdateForwardingRuleParams struct {
 	// FromContains and SubjectContains remove the condition when they point to "".
-	FromContains    *string  `json:"from_contains,omitempty"`
-	SubjectContains *string  `json:"subject_contains,omitempty"`
-	ForwardTo       []string `json:"forward_to,omitempty"`
-	Enabled         *bool    `json:"enabled,omitempty"`
+	FromContains    *string `json:"from_contains,omitempty"`
+	SubjectContains *string `json:"subject_contains,omitempty"`
+	// HeaderName and HeaderContains remove the condition when both point to "".
+	HeaderName     *string  `json:"header_name,omitempty"`
+	HeaderContains *string  `json:"header_contains,omitempty"`
+	Regex          *bool    `json:"regex,omitempty"`
+	ForwardTo      []string `json:"forward_to,omitempty"`
+	// WebhookID replaces the rule's webhook; json.RawMessage("null") removes it.
+	WebhookID json.RawMessage `json:"webhook_id,omitempty"`
+	Enabled   *bool           `json:"enabled,omitempty"`
 }
 
 // ListInboundParams filters GET /v1/inbound.
@@ -1383,15 +1406,40 @@ type InboxDraft struct {
 	ThreadID       *string `json:"thread_id"`
 	ReplyToEmailID *string `json:"reply_to_email_id"`
 	// ReplyAll also sends a reply to the message's other recipients.
-	ReplyAll  bool      `json:"reply_all"`
-	To        []string  `json:"to"`
-	Cc        []string  `json:"cc"`
-	Bcc       []string  `json:"bcc"`
-	Subject   string    `json:"subject"`
-	HTML      string    `json:"html"`
-	Text      string    `json:"text"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ReplyAll bool     `json:"reply_all"`
+	To       []string `json:"to"`
+	Cc       []string `json:"cc"`
+	Bcc      []string `json:"bcc"`
+	Subject  string   `json:"subject"`
+	HTML     string   `json:"html"`
+	Text     string   `json:"text"`
+	// Attachments are listed without their content.
+	Attachments []DraftAttachment `json:"attachments"`
+	CreatedAt   time.Time         `json:"created_at"`
+	UpdatedAt   time.Time         `json:"updated_at"`
+	// UpdatedByEmail is the member who changed it last; nil for an API key.
+	UpdatedByEmail *string `json:"updated_by_email"`
+}
+
+// DraftAttachment is a file attached to a draft.
+type DraftAttachment struct {
+	ID          string `json:"id"`
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type"`
+	SizeBytes   int    `json:"size_bytes"`
+	// ContentID is set on an inline image, which the draft's HTML shows as cid:<ContentID>.
+	ContentID string `json:"content_id,omitempty"`
+}
+
+// AddDraftAttachmentParams is the body of POST /v1/inboxes/{inbox_id}/drafts/{draft_id}/attachments.
+type AddDraftAttachmentParams struct {
+	Filename string `json:"filename"`
+	// Content is sent in Base64.
+	Content []byte `json:"content"`
+	// ContentType defaults to application/octet-stream.
+	ContentType string `json:"content_type,omitempty"`
+	// ContentID makes it an inline image that the draft's HTML shows as cid:<ContentID>.
+	ContentID string `json:"content_id,omitempty"`
 }
 
 // ListDraftsParams filters GET /v1/inboxes/{inbox_id}/drafts. Limit defaults to 50 (at most 100).
@@ -1429,6 +1477,9 @@ type UpdateDraftParams struct {
 	HTML     *string   `json:"html,omitempty"`
 	Text     *string   `json:"text,omitempty"`
 	ReplyAll *bool     `json:"reply_all,omitempty"`
+	// ExpectedUpdatedAt is the draft's UpdatedAt as you last read it: when it was changed after that,
+	// nothing is saved and the error's code is draft_changed.
+	ExpectedUpdatedAt *time.Time `json:"expected_updated_at,omitempty"`
 }
 
 // InboxEmailResponse is the answer to Inboxes.SendEmail, Reply, Forward and SendDraft.
@@ -2072,6 +2123,14 @@ type AutomationExitEvent struct {
 	FilterRule json.RawMessage `json:"filter_rule,omitempty"`
 }
 
+// AutomationGoal is the event that counts a run as having reached the automation's goal, without
+// ending it.
+type AutomationGoal struct {
+	EventName string `json:"event_name"`
+	// FilterRule is a condition the event must match, read as WaitForEventStepConfig's.
+	FilterRule json.RawMessage `json:"filter_rule,omitempty"`
+}
+
 // Automation sends marketing email when its trigger fires for a contact.
 type Automation struct {
 	ID   string `json:"id"`
@@ -2086,9 +2145,11 @@ type Automation struct {
 	// ExitCondition ends a contact's run early, before its next step, once the contact matches it;
 	// null without one.
 	ExitCondition json.RawMessage `json:"exit_condition"`
-	ActivatedAt   *time.Time      `json:"activated_at"`
-	CreatedAt     time.Time       `json:"created_at"`
-	UpdatedAt     time.Time       `json:"updated_at"`
+	// Goal counts the runs whose contact receives its event; nil without one.
+	Goal        *AutomationGoal `json:"goal"`
+	ActivatedAt *time.Time      `json:"activated_at"`
+	CreatedAt   time.Time       `json:"created_at"`
+	UpdatedAt   time.Time       `json:"updated_at"`
 	// Stats is set by Automations.Get.
 	Stats *AutomationStats `json:"stats,omitempty"`
 }
@@ -2104,6 +2165,9 @@ type AutomationStats struct {
 	QuotaExceeded int `json:"quota_exceeded"`
 	Exited        int `json:"exited"`
 	Emails        int `json:"emails"`
+	// GoalReached is how many runs' contacts received the goal's event while the run was in progress, or
+	// within 30 days of its start.
+	GoalReached int `json:"goal_reached"`
 }
 
 // CreateAutomationParams is the body of POST /v1/automations.
@@ -2116,6 +2180,7 @@ type CreateAutomationParams struct {
 	// ExitCondition is a condition checked before each step: once the contact matches, its run ends as
 	// exited. Fields start with contact., segment., topic. or event.
 	ExitCondition json.RawMessage `json:"exit_condition,omitempty"`
+	Goal          *AutomationGoal `json:"goal,omitempty"`
 	// Status active activates the automation at once; empty keeps a draft.
 	Status string `json:"status,omitempty"`
 }
@@ -2129,6 +2194,8 @@ type UpdateAutomationParams struct {
 	ExitEvents *[]AutomationExitEvent `json:"exit_events,omitempty"`
 	// ExitCondition replaces the automation's; json.RawMessage("null") removes it.
 	ExitCondition json.RawMessage `json:"exit_condition,omitempty"`
+	// Goal replaces the automation's, as the JSON of an AutomationGoal; json.RawMessage("null") removes it.
+	Goal json.RawMessage `json:"goal,omitempty"`
 }
 
 // ListAutomationsParams filters GET /v1/automations.
@@ -2158,11 +2225,13 @@ type AutomationRun struct {
 	Payload map[string]any      `json:"payload"`
 	Steps   []AutomationRunStep `json:"steps"`
 	// WaitEvents are the payloads of the events its wait_for_event steps received, by event name.
-	WaitEvents  map[string]map[string]any `json:"wait_events"`
-	NextRunAt   *time.Time                `json:"next_run_at"`
-	StartedAt   time.Time                 `json:"started_at"`
-	CompletedAt *time.Time                `json:"completed_at"`
-	CreatedAt   time.Time                 `json:"created_at"`
+	WaitEvents map[string]map[string]any `json:"wait_events"`
+	// GoalAt is when the contact received the automation's goal event; nil when it did not.
+	GoalAt      *time.Time `json:"goal_at"`
+	NextRunAt   *time.Time `json:"next_run_at"`
+	StartedAt   time.Time  `json:"started_at"`
+	CompletedAt *time.Time `json:"completed_at"`
+	CreatedAt   time.Time  `json:"created_at"`
 	// RetryOf is the failed run this run retries; RetriedRunID the run that retries this one.
 	RetryOf      string `json:"retry_of,omitempty"`
 	RetriedRunID string `json:"retried_run_id,omitempty"`

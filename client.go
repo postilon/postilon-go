@@ -28,7 +28,7 @@ import (
 
 const (
 	// Version is the version of this package.
-	Version = "1.14.0"
+	Version = "1.15.0"
 	// DefaultBaseURL is the address of the Postilon API.
 	DefaultBaseURL = "https://api.postilon.com"
 
@@ -854,6 +854,23 @@ func (r *Inboxes) SendDraft(ctx context.Context, inboxID, draftID string) (*Inbo
 	return do[InboxEmailResponse](ctx, r.c, http.MethodPost, inboxPath(inboxID)+"/drafts/"+pathID(draftID)+"/send", nil, nil)
 }
 
+// SendDraftIfUnchanged is SendDraft for a draft as it was at updatedAt, its UpdatedAt when you last read
+// it: when it was changed after that, it is not sent and the error's code is draft_changed.
+func (r *Inboxes) SendDraftIfUnchanged(ctx context.Context, inboxID, draftID string, updatedAt time.Time) (*InboxEmailResponse, error) {
+	body := map[string]time.Time{"expected_updated_at": updatedAt}
+	return do[InboxEmailResponse](ctx, r.c, http.MethodPost, inboxPath(inboxID)+"/drafts/"+pathID(draftID)+"/send", nil, body)
+}
+
+// AddDraftAttachment attaches a file, up to 20 to a draft, and returns the draft.
+func (r *Inboxes) AddDraftAttachment(ctx context.Context, inboxID, draftID string, params *AddDraftAttachmentParams) (*InboxDraft, error) {
+	return do[InboxDraft](ctx, r.c, http.MethodPost, inboxPath(inboxID)+"/drafts/"+pathID(draftID)+"/attachments", nil, params)
+}
+
+// DeleteDraftAttachment removes a file (att_…) from a draft and returns the draft.
+func (r *Inboxes) DeleteDraftAttachment(ctx context.Context, inboxID, draftID, attachmentID string) (*InboxDraft, error) {
+	return do[InboxDraft](ctx, r.c, http.MethodDelete, inboxPath(inboxID)+"/drafts/"+pathID(draftID)+"/attachments/"+pathID(attachmentID), nil, nil)
+}
+
 // AddThreadLabels adds labels (lbl_…) to a thread and returns its labels.
 func (r *Inboxes) AddThreadLabels(ctx context.Context, inboxID, threadID string, labelIDs []string) (*List[InboxLabel], error) {
 	body := map[string][]string{"labels": labelIDs}
@@ -1294,6 +1311,11 @@ func (r *Automations) Update(ctx context.Context, automationID string, params *U
 func (r *Automations) Delete(ctx context.Context, automationID string) error {
 	_, err := r.c.request(ctx, http.MethodDelete, automationPath(automationID), nil, nil, "", nil)
 	return err
+}
+
+// Duplicate copies an automation, without its runs, into a new draft named "<name> (copy)".
+func (r *Automations) Duplicate(ctx context.Context, automationID string) (*Automation, error) {
+	return do[Automation](ctx, r.c, http.MethodPost, automationPath(automationID)+"/duplicate", nil, nil)
 }
 
 // Activate checks an automation and turns it on.

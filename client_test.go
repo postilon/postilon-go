@@ -155,13 +155,13 @@ const (
 	inboxJSON           = `{"object":"inbox","id":"ibx_1","domain_id":"dom_1","email_address":"support@reply.acme.com","name":"Support","from_name":"Acme Support","receiving":true,"unread":2,"last_received":"2026-12-01T09:00:00Z","created_at":"2026-11-30T09:00:00Z","updated_at":"2026-12-01T09:00:00Z"}`
 	labelJSON           = `{"id":"lbl_1","name":"Billing","color":"#1f6feb","created_at":"2026-11-30T09:00:00Z"}`
 	threadJSON          = `{"object":"inbox_thread","id":"thr_1","inbox_id":"ibx_1","subject":"Refund","folder":"inbox","labels":[` + labelJSON + `],"read":false,"assignee_email":"ann@acme.com","from":"Jane <jane@example.com>","to":["support@reply.acme.com"],"email_count":2,"unread_count":1,"has_attachment":true,"snippet":"Hi, I would like","received_at":"2026-12-01T09:00:00Z","created_at":"2026-11-30T09:00:00Z"}`
-	draftJSON           = `{"object":"inbox_draft","id":"drf_1","inbox_id":"ibx_1","type":"reply","thread_id":"thr_1","reply_to_email_id":"inb_1","reply_all":true,"to":["jane@example.com"],"cc":[],"bcc":[],"subject":"Re: Refund","html":"","text":"On it.","created_at":"2026-12-01T09:00:00Z","updated_at":"2026-12-01T09:05:00Z"}`
+	draftJSON           = `{"object":"inbox_draft","id":"drf_1","inbox_id":"ibx_1","type":"reply","thread_id":"thr_1","reply_to_email_id":"inb_1","reply_all":true,"to":["jane@example.com"],"cc":[],"bcc":[],"subject":"Re: Refund","html":"","text":"On it.","attachments":[{"id":"att_1","filename":"a.txt","content_type":"text/plain","size_bytes":2}],"created_at":"2026-12-01T09:00:00Z","updated_at":"2026-12-01T09:05:00Z","updated_by_email":"ann@acme.com"}`
 	inboxMessageJSON    = `{"id":"inb_1","thread_id":"thr_1","direction":"inbound","from":"Jane <jane@example.com>","to":["support@reply.acme.com"],"cc":["team@reply.acme.com"],"bcc":[],"reply_to":["jane@example.com"],"subject":"Refund","message_id":"<a@example.com>","html":"<p>Hi</p>","text":"Hi","attachments":[{"index":0,"filename":"r.pdf","content_type":"application/pdf","size":1234}],"read":true,"forwarded_email_id":"inb_0","status":"delivered","content_purged_at":"2026-12-31T09:00:00Z","received_at":"2026-12-01T09:00:00Z"}`
 	inboxEmailJSON      = `{"id":"msg_2","status":"queued","from":"\"Acme Support\" <support@reply.acme.com>","to":["jane@example.com"],"environment":"live","credits_used":1,"scheduled_at":null,"created_at":"2026-12-01T10:00:00Z","thread_id":"thr_1"}`
 	contactJSON         = `{"id":"con_1","email":"jane@example.com","first_name":"Jane","last_name":"Doe","unsubscribed":false,"properties":{"plan":"pro","seats":5},"created_at":"2026-11-01T09:00:00Z","updated_at":"2026-11-02T09:00:00Z","last_opened_at":"2026-11-03T09:00:00Z","last_clicked_at":null}`
 	segmentJSON         = `{"id":"seg_1","name":"Customers","contact_count":42,"created_at":"2026-11-01T09:00:00Z","conditions":{"type":"rule","field":"contact.properties.plan","operator":"eq","value":"pro"}}`
 	topicJSON           = `{"id":"top_1","name":"Product news","description":"Monthly","default_subscription":"opt_in","visibility":"public","created_at":"2026-11-01T09:00:00Z"}`
-	forwardingRuleJSON  = `{"id":"fwd_1","workspace_id":"ws_1","domain_id":"dom_1","recipient":"support@reply.acme.com","from_contains":"@stripe.com","subject_contains":"","forward_to":["team@acme.com"],"enabled":true,"receiving":true,"created_at":"2026-12-22T09:00:00Z","updated_at":"2026-12-22T09:00:00Z"}`
+	forwardingRuleJSON  = `{"id":"fwd_1","workspace_id":"ws_1","domain_id":"dom_1","recipient":"support@reply.acme.com","from_contains":"@stripe.com","subject_contains":"","header_name":"List-Id","header_contains":"news","regex":false,"forward_to":["team@acme.com"],"webhook_id":"wh_1","enabled":true,"receiving":true,"created_at":"2026-12-22T09:00:00Z","updated_at":"2026-12-22T09:00:00Z"}`
 	formJSON            = `{"id":"frm_1","name":"Newsletter","status":"active","title":"Subscribe","description":"Monthly","fields":[{"key":"email","label":"Email address","type":"string","required":true}],"button_label":"Subscribe","success_message":"Thanks","redirect_url":"https://acme.com/thanks","segment_ids":["seg_1"],"topic_ids":["top_1"],"double_opt_in":true,"confirmation":{"from":"news@acme.com","subject":"Confirm","text":"Please confirm","button_label":"Confirm","pending_message":"Check your inbox"},"url":"https://api.postilon.com/f/frm_1","signups":12,"pending":3,"created_at":"2026-11-01T09:00:00Z","updated_at":"2026-11-02T09:00:00Z"}`
 	submissionJSON      = `{"email":"jane@example.com","fields":{"first_name":"Jane"},"status":"confirmed","contact_id":"con_1","submitted_at":"2026-11-01T09:00:00Z","confirmed_at":"2026-11-01T09:05:00Z"}`
 	contactTopicJSON    = `{"id":"top_1","name":"Product news","description":"Monthly","subscription":"opt_out"}`
@@ -175,8 +175,8 @@ const (
 	recipientJSON       = `{"email_id":"msg_3","to":"jane@example.com","status":"delivered","sent_at":"2026-12-24T02:00:05Z"}`
 	cancelJSON          = `{"broadcast":` + broadcastJSON + `,"canceled_emails":3}`
 	broadcastTestJSON   = `{"sent":2,"email_ids":["msg_4","msg_5"]}`
-	automationJSON      = `{"id":"aut_1","name":"Welcome series","status":"active","trigger":{"type":"event","event_name":"user.created"},"steps":[{"key":"is_pro","type":"condition","config":{"type":"rule","field":"event.plan","operator":"eq","value":"pro"},"branches":{"condition_met":[{"key":"pro_welcome","type":"send_email","config":{"from":"hello@acme.com","subject":"Welcome to Pro","html":"<p>Hi</p>"}}],"condition_not_met":[{"key":"wait","type":"delay","config":{"duration":"3 days"}},{"key":"has_plan","type":"condition","config":{"type":"rule","field":"contact.plan","operator":"exists"},"branches":{"condition_met":[],"condition_not_met":[]}}]}}],"exit_events":[{"event_name":"order.paid","filter_rule":{"type":"rule","field":"event.cart_id","operator":"exists"}}],"exit_condition":{"type":"rule","field":"contact.plan","operator":"eq","value":"pro"},"activated_at":"2026-12-01T09:00:00Z","created_at":"2026-11-30T09:00:00Z","updated_at":"2026-12-01T09:00:00Z","stats":{"runs":10,"running":2,"completed":6,"failed":1,"canceled":0,"skipped":1,"quota_exceeded":0,"exited":0,"emails":12}}`
-	runJSON             = `{"id":"run_1","automation_id":"aut_1","contact_id":"con_1","email":"jane@example.com","status":"failed","status_reason":"step_failed","current_step":"welcome","payload":{"plan":"pro"},"steps":[{"key":"is_pro","type":"condition","status":"completed","branch":"condition_met","started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:00Z"},{"key":"welcome","type":"send_email","status":"failed","reason":"domain_not_verified","email_id":"msg_6","started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:01Z"}],"wait_events":{},"next_run_at":null,"started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:01Z","created_at":"2026-12-01T09:00:00Z","retried_run_id":"run_2"}`
+	automationJSON      = `{"id":"aut_1","name":"Welcome series","status":"active","trigger":{"type":"event","event_name":"user.created"},"steps":[{"key":"is_pro","type":"condition","config":{"type":"rule","field":"event.plan","operator":"eq","value":"pro"},"branches":{"condition_met":[{"key":"pro_welcome","type":"send_email","config":{"from":"hello@acme.com","subject":"Welcome to Pro","html":"<p>Hi</p>"}}],"condition_not_met":[{"key":"wait","type":"delay","config":{"duration":"3 days"}},{"key":"has_plan","type":"condition","config":{"type":"rule","field":"contact.plan","operator":"exists"},"branches":{"condition_met":[],"condition_not_met":[]}}]}}],"exit_events":[{"event_name":"order.paid","filter_rule":{"type":"rule","field":"event.cart_id","operator":"exists"}}],"exit_condition":{"type":"rule","field":"contact.plan","operator":"eq","value":"pro"},"goal":{"event_name":"order.paid"},"activated_at":"2026-12-01T09:00:00Z","created_at":"2026-11-30T09:00:00Z","updated_at":"2026-12-01T09:00:00Z","stats":{"runs":10,"running":2,"completed":6,"failed":1,"canceled":0,"skipped":1,"quota_exceeded":0,"exited":0,"emails":12,"goal_reached":1}}`
+	runJSON             = `{"id":"run_1","automation_id":"aut_1","contact_id":"con_1","email":"jane@example.com","status":"failed","status_reason":"step_failed","current_step":"welcome","payload":{"plan":"pro"},"steps":[{"key":"is_pro","type":"condition","status":"completed","branch":"condition_met","started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:00Z"},{"key":"welcome","type":"send_email","status":"failed","reason":"domain_not_verified","email_id":"msg_6","started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:01Z"}],"wait_events":{},"goal_at":null,"next_run_at":null,"started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:01Z","created_at":"2026-12-01T09:00:00Z","retried_run_id":"run_2"}`
 	customEventJSON     = `{"id":"cev_1","name":"user.created","schema":{"plan":"string"},"received_30d":12,"last_received_at":"2026-12-01T09:00:00Z","created_at":"2026-11-01T09:00:00Z","updated_at":"2026-11-02T09:00:00Z"}`
 	sendEventJSON       = `{"object":"event","event":"user.created","runs_started":1}`
 	analyticsDayJSON    = `{"date":"2026-12-01","sent":10,"delivered":9,"opened":4,"machine_opened":1,"clicked":1,"bounced":1,"complained":0}`
@@ -237,7 +237,7 @@ func TestSendEmail(t *testing.T) {
 		"Content-Type":    "application/json",
 		"Accept":          "application/json",
 		"Idempotency-Key": "receipt-order-123",
-		"User-Agent":      "postilon-go/1.14.0",
+		"User-Agent":      "postilon-go/1.15.0",
 	} {
 		if got := c.Header.Get(name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
@@ -614,6 +614,13 @@ func TestRoutes(t *testing.T) {
 			return c.Inboxes.UpdateDraft(ctx, "ibx_1", "drf_1", &UpdateDraftParams{Cc: &[]string{}, Subject: String("")})
 		}, "PATCH", "/v1/inboxes/ibx_1/drafts/drf_1", `{"cc":[],"subject":""}`, draftJSON},
 		{"Inboxes.DeleteDraft", func(c *Client) (any, error) { return nil, c.Inboxes.DeleteDraft(ctx, "ibx_1", "drf_1") }, "DELETE", "/v1/inboxes/ibx_1/drafts/drf_1", "", `{"object":"inbox_draft","id":"drf_1","deleted":true}`},
+		{"Inboxes.SendDraftIfUnchanged", func(c *Client) (any, error) {
+			return c.Inboxes.SendDraftIfUnchanged(ctx, "ibx_1", "drf_1", time.Date(2026, 12, 23, 8, 0, 0, 0, time.UTC))
+		}, "POST", "/v1/inboxes/ibx_1/drafts/drf_1/send", `{"expected_updated_at":"2026-12-23T08:00:00Z"}`, inboxEmailJSON},
+		{"Inboxes.AddDraftAttachment", func(c *Client) (any, error) {
+			return c.Inboxes.AddDraftAttachment(ctx, "ibx_1", "drf_1", &AddDraftAttachmentParams{Filename: "a.txt", Content: []byte("hi")})
+		}, "POST", "/v1/inboxes/ibx_1/drafts/drf_1/attachments", `{"filename":"a.txt","content":"aGk="}`, draftJSON},
+		{"Inboxes.DeleteDraftAttachment", func(c *Client) (any, error) { return c.Inboxes.DeleteDraftAttachment(ctx, "ibx_1", "drf_1", "att_1") }, "DELETE", "/v1/inboxes/ibx_1/drafts/drf_1/attachments/att_1", "", draftJSON},
 		{"Inboxes.SendDraft", func(c *Client) (any, error) { return c.Inboxes.SendDraft(ctx, "ibx_1", "drf_1") }, "POST", "/v1/inboxes/ibx_1/drafts/drf_1/send", "", inboxEmailJSON},
 		{"Inboxes.AddThreadLabels", func(c *Client) (any, error) {
 			return c.Inboxes.AddThreadLabels(ctx, "ibx_1", "thr_1", []string{"lbl_1"})
@@ -762,6 +769,7 @@ func TestRoutes(t *testing.T) {
 			return c.Automations.Update(ctx, "aut_1", &UpdateAutomationParams{ExitCondition: json.RawMessage("null")})
 		}, "PATCH", "/v1/automations/aut_1", `{"exit_condition":null}`, automationJSON},
 		{"Automations.Delete", func(c *Client) (any, error) { return nil, c.Automations.Delete(ctx, "aut_1") }, "DELETE", "/v1/automations/aut_1", "", deletedJSON},
+		{"Automations.Duplicate", func(c *Client) (any, error) { return c.Automations.Duplicate(ctx, "aut_1") }, "POST", "/v1/automations/aut_1/duplicate", "", automationJSON},
 		{"Automations.Activate", func(c *Client) (any, error) { return c.Automations.Activate(ctx, "aut_1") }, "POST", "/v1/automations/aut_1/activate", "", automationJSON},
 		{"Automations.Pause", func(c *Client) (any, error) { return c.Automations.Pause(ctx, "aut_1") }, "POST", "/v1/automations/aut_1/pause", "", automationJSON},
 		{"Automations.TestStep", func(c *Client) (any, error) {
@@ -830,7 +838,7 @@ func TestRoutes(t *testing.T) {
 			if c.Method != r.method || c.RequestURI != r.uri {
 				t.Errorf("request = %s %s, want %s %s", c.Method, c.RequestURI, r.method, r.uri)
 			}
-			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.14.0" {
+			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.15.0" {
 				t.Errorf("headers = %v", c.Header)
 			}
 			if _, ok := c.Header["Idempotency-Key"]; ok {
