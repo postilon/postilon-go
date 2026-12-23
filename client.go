@@ -28,7 +28,7 @@ import (
 
 const (
 	// Version is the version of this package.
-	Version = "1.13.0"
+	Version = "1.14.0"
 	// DefaultBaseURL is the address of the Postilon API.
 	DefaultBaseURL = "https://api.postilon.com"
 
@@ -1227,6 +1227,12 @@ func (r *Broadcasts) Send(ctx context.Context, broadcastID string, params *SendB
 // Cancel stops a scheduled broadcast, or the emails of a sent one still waiting to go out.
 func (r *Broadcasts) Cancel(ctx context.Context, broadcastID string) (*CancelBroadcastResponse, error) {
 	return do[CancelBroadcastResponse](ctx, r.c, http.MethodPost, broadcastPath(broadcastID)+"/cancel", nil, nil)
+}
+
+// ChooseWinner ends an A/B test early: the version, a or b, goes to the rest of the segment now. The
+// error is a 409 no_ab_test_waiting when no winner is waited for.
+func (r *Broadcasts) ChooseWinner(ctx context.Context, broadcastID, winner string) (*Broadcast, error) {
+	return do[Broadcast](ctx, r.c, http.MethodPost, broadcastPath(broadcastID)+"/winner", nil, map[string]string{"winner": winner})
 }
 
 // Duplicate copies a broadcast into a new draft.

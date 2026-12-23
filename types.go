@@ -1624,8 +1624,9 @@ type SegmentConditions struct {
 	// Type is rule, and or or.
 	Type string `json:"type"`
 	// Field is contact.email, contact.first_name, contact.last_name, contact.unsubscribed,
-	// contact.created_at, contact.last_opened_at, contact.last_clicked_at, contact.properties.<key> or
-	// topic.<topic_id> (true when the contact receives it).
+	// contact.created_at, contact.last_opened_at, contact.last_clicked_at, contact.properties.<key>,
+	// topic.<topic_id> (true when the contact receives it) or segment.<segment_id> (true when the
+	// contact is in that segment, one filled by hand).
 	Field string `json:"field,omitempty"`
 	// Operator is eq, neq, gt, gte, lt, lte, contains, starts_with, ends_with, exists or is_empty, or
 	// for contact.created_at within_days or older_than_days, or for contact.last_opened_at and
@@ -1835,14 +1836,18 @@ type BroadcastStats struct {
 }
 
 // BroadcastABTest is version B of a broadcast and how it is tested: a sample of the segment gets
-// version A (the broadcast's own subject and preview text) or B, half each, and the better one goes
-// to the rest.
+// version A (the broadcast's own subject, preview text and content) or B, half each, and the better
+// one goes to the rest.
 type BroadcastABTest struct {
-	Subject       string `json:"subject"`
-	PreviewText   string `json:"preview_text"`
-	SamplePercent int    `json:"sample_percent"`
-	Metric        string `json:"metric"`
-	WaitHours     int    `json:"wait_hours"`
+	Subject     string `json:"subject"`
+	PreviewText string `json:"preview_text"`
+	// HTML, Text and Design are empty when they are the same as version A's, and in Broadcasts.List.
+	HTML          string          `json:"html"`
+	Text          string          `json:"text"`
+	Design        json.RawMessage `json:"design"`
+	SamplePercent int             `json:"sample_percent"`
+	Metric        string          `json:"metric"`
+	WaitHours     int             `json:"wait_hours"`
 	// WinnerAt is when the winner is chosen, once the test is sent; the broadcast is sending until then.
 	WinnerAt *time.Time `json:"winner_at"`
 	// Winner is a or b once chosen.
@@ -1862,6 +1867,12 @@ type BroadcastABTestParams struct {
 	// Subject and PreviewText are version B's; empty is the same as version A's.
 	Subject     string `json:"subject,omitempty"`
 	PreviewText string `json:"preview_text,omitempty"`
+	// HTML and Text are version B's content; with neither, it is the same as version A's, and with only
+	// one of them, version B goes out without the other. It needs an unsubscribe link of its own.
+	HTML string `json:"html,omitempty"`
+	Text string `json:"text,omitempty"`
+	// Design is the visual editor's design of version B's HTML.
+	Design json.RawMessage `json:"design,omitempty"`
 	// SamplePercent is how much of the segment the test goes to, 10 to 100; 20 by default. With 100,
 	// all of it gets A or B.
 	SamplePercent int `json:"sample_percent,omitempty"`
