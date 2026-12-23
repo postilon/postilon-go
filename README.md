@@ -37,25 +37,27 @@ Every method takes a `context.Context` first and returns the decoded response. `
 
 | Field | Methods |
 | --- | --- |
-| `client.Emails` | `Send`, `SendBatchEmails` (up to 100 whole emails, as Resend's batch send; no attachments), `SendBatch` (up to 100 recipients of shared content), both all or nothing, `Get`, `List`, `Update` (reschedule a scheduled email), `Cancel` (a queued or scheduled email), `ExportCSV` (every email, as CSV) |
-| `client.Domains` | `Create` (with Resend's `CustomReturnPath`), `List`, `Get`, `Verify` (check DNS now), `Update` (tracking, inbound), `Delete`, `GetTracking`, `SetTracking`, `VerifyTracking`, `DeleteTracking` (a custom tracking subdomain) |
-| `client.Templates` | `Create`, `List`, `Get`, `Update` (the draft), `Publish`, `Duplicate`, `Delete` |
+| `client.Emails` | `Send`, `SendBatchEmails` (up to 100 whole emails, as Resend's batch send; no attachments), `SendBatch` (up to 100 recipients of shared content), both all or nothing unless given `SendBatchOptions{Validation: BatchValidationPermissive}`, which leaves out the emails that fail a check and lists them in `Errors`, `Get`, `List`, `Update` (reschedule a scheduled email), `Cancel` (a queued or scheduled email), `ExportCSV` (every email, as CSV) |
+| `client.Domains` | `Create` (with Resend's `CustomReturnPath`), `List`, `Get`, `Verify` (check DNS now), `ConnectLink` and `ZoneFile` (add the records at the DNS provider), `Update` (tracking, inbound), `Delete`, `GetTracking`, `SetTracking`, `VerifyTracking`, `DeleteTracking` (a custom tracking subdomain) |
+| `client.Templates` | `Create`, `List`, `Get`, `Update` (the draft), `Publish`, `Duplicate`, `ListVersions`, `GetVersion`, `RestoreVersion`, `Delete` |
 | `client.Files` | `Upload`, `List`, `Delete` |
 | `client.Suppressions` | `List`, `Create` (in every stream, or one), `Delete` |
 | `client.Streams` | `List`, `Create`, `Get`, `Update` (the description), `Delete` |
 | `client.Webhooks` | `Create`, `List`, `Get`, `Update`, `Delete`, `Test`, `ListEventTypes`, `ListDeliveries`, `ReplayDelivery`, `VerifySignature` |
-| `client.Inbound` | `List`, `Get`, `Attachment`, `Raw` |
-| `client.Inboxes` | `Create`, `List`, `Get`, `Update`, `Delete`, `SendEmail`, `ListThreads`, `SearchThreads`, `GetThread`, `UpdateThread`, `DeleteThread`, `ListThreadEmails`, `GetThreadEmail`, `Reply`, `AddThreadLabels`, `SetThreadLabels`, `RemoveThreadLabel`, `CreateLabel`, `ListLabels`, `UpdateLabel`, `DeleteLabel` |
-| `client.Contacts` | `Create`, `List`, `Get`, `Update`, `Delete` (by ID or email address), `ListSegments`, `AddToSegment`, `RemoveFromSegment`, `ListTopics`, `UpdateTopics`, `Import` (a CSV), `ListImports`, `GetImport` |
+| `client.Inbound` | `List`, `Get`, `Attachment`, `Raw`, `Forward` |
+| `client.ForwardingRules` | `Create`, `List`, `Get`, `Update`, `Delete` ([forwarding](https://postilon.com/docs/inbound#forwarding)) |
+| `client.Inboxes` | `Create`, `List`, `Get`, `Update`, `Delete`, `SendEmail`, `ListThreads`, `SearchThreads`, `GetThread`, `UpdateThread`, `DeleteThread`, `ListThreadEmails`, `GetThreadEmail`, `Reply`, `Forward`, `CreateDraft`, `ListDrafts`, `GetDraft`, `UpdateDraft`, `DeleteDraft`, `SendDraft`, `AddThreadLabels`, `SetThreadLabels`, `RemoveThreadLabel`, `CreateLabel`, `ListLabels`, `UpdateLabel`, `DeleteLabel` |
+| `client.Contacts` | `Create`, `List`, `Get`, `Update`, `Delete` (by ID or email address), `ListSegments`, `AddToSegment`, `RemoveFromSegment`, `ListTopics`, `ListConsents`, `UpdateTopics`, `Import` (a CSV), `ListImports`, `GetImport` |
 | `client.ContactProperties` | `Create`, `List`, `Get`, `Update` (the fallback value), `Delete` |
 | `client.Segments` | `Create`, `List`, `Get`, `Update`, `Delete`, `ListContacts` |
 | `client.Topics` | `Create`, `List`, `Get`, `Update`, `Delete` |
+| `client.Forms` | `Create`, `List`, `Get`, `Update`, `Delete`, `ListSubmissions` ([signup forms](https://postilon.com/docs/forms)) |
 | `client.Broadcasts` | `Create`, `List`, `Get`, `Update`, `Delete`, `Send` (now or scheduled), `Cancel`, `Duplicate`, `Test`, `ListRecipients` |
 | `client.Automations` | `Create`, `List`, `Get`, `Update`, `Delete`, `Activate`, `Pause`, `TestStep`, `ListRuns`, `GetRun`, `CancelRun`, `RetryRun` |
 | `client.Events` | `Send`, `Create`, `List`, `Get`, `Update` (the schema), `Delete` |
 | `client.Marketing` | `Usage`, `GetSettings`, `UpdateSettings` (the postal address broadcasts show) |
 | `client.Analytics` | `Get` (emails per day, rates, sender domains and bounces) |
-| `client.APIKeys` | `Create`, `List`, `Revoke`, `Delete` |
+| `client.APIKeys` | `Create`, `List`, `Pause`, `Resume`, `Revoke`, `Delete` |
 | `client.Credits` | `Get` (balance, next expiry, live recipients in the last 24 hours), `ListLedger` (every change of the balance) |
 | `client.Workspaces` | `Usage` (domains, members and request rate against the limits) |
 
@@ -75,7 +77,7 @@ With `ScheduledAt`, at most 30 days ahead, the email waits as `scheduled`. Until
 email, err = client.Emails.Update(ctx, email.ID, &postilon.UpdateEmailParams{ScheduledAt: time.Now().Add(48 * time.Hour)})
 ```
 
-Editing a [template](https://postilon.com/docs/sending#templates) changes its draft; emails are sent with the version last published. `Status` is `draft` until the first `Publish`, then `published`, and `HasUnpublishedVersions` says whether the draft differs from what is sent. A template declares its variables with a `Type` (`string` or `number`) and an optional `FallbackValue`:
+Editing a [template](https://postilon.com/docs/sending#templates) changes its draft; emails are sent with the version last published. `Status` is `draft` until the first `Publish`, then `published`, and `HasUnpublishedVersions` says whether the draft differs from what is sent. A template declares its variables with a `Type` (`string`, `number` or `list`) and an optional `FallbackValue`. Lists for [`{{#each}}`](https://postilon.com/docs/sending#conditions-and-lists), and any other value that is not a string, go in `Values` next to `Variables`:
 
 ```go
 tmpl, err := client.Templates.Create(ctx, &postilon.CreateTemplateParams{
@@ -100,7 +102,7 @@ _, err = client.Emails.Send(ctx, &postilon.SendEmailParams{
 })
 ```
 
-A declared variable without a fallback must be sent (`422 missing_template_variable`), and a `number` variable takes a string that is a number (`422 invalid_template_variable`). Sending with a template never published fails with `422 template_not_published`. `Duplicate` copies the draft into a new draft template named "… (copy)". A template's optional `Alias` (such as `reset-password`; in `UpdateTemplateParams`, `postilon.String("")` removes it) works wherever its ID does: in `TemplateID`, `Template.ID` and every `client.Templates` method.
+A declared variable without a fallback must be sent (`422 missing_template_variable`), and a `number` variable takes a string that is a number (`422 invalid_template_variable`). Sending with a template never published fails with `422 template_not_published`. `Duplicate` copies the draft into a new draft template named "… (copy)". A template's optional `Alias` (such as `reset-password`; in `UpdateTemplateParams`, `postilon.String("")` removes it) works wherever its ID does: in `TemplateID`, `Template.ID` and every `client.Templates` method. Templates can share a header and footer: create a [layout](https://postilon.com/docs/sending#layouts) with `Type: "layout"` and `{{ @content }}` in its HTML, and give its ID as their `LayoutID`.
 
 ## Streams
 
@@ -197,7 +199,7 @@ http.HandleFunc("/webhooks/postilon", func(w http.ResponseWriter, r *http.Reques
 })
 ```
 
-`event.Data` is the event's JSON data: decode it into `EmailEventData` for the `email.*` delivery events, `InboundEventData` for `email.received`, `InboxEventData` for the [inbox events](https://postilon.com/docs/webhooks#inbox-events) and `TestEventData` for `webhook.test`. The inbox events are `inbox.created`, `inbox.updated`, `inbox.deleted`, `inbox.thread.created`, `inbox.email.received`, `inbox.email.sent`, `inbox.thread.folder.updated`, `inbox.thread.read.updated` and `inbox.thread.labels.updated`; each sets the `InboxEventData` fields it concerns, such as `Thread` and `Email` (the message without its HTML and text) for `inbox.email.received`. `SubscribedEvents: []string{"*"}` gets every type, including those added later. `client.Webhooks.VerifySignature(...)` is the same function. Answer with a `2xx` within 8 seconds and do slow work afterwards. Events can arrive more than once and out of order, so use the event `ID` to ignore duplicates. See [Webhooks](https://postilon.com/docs/webhooks).
+`event.Data` is the event's JSON data: decode it into `EmailEventData` for the `email.*` delivery events, `InboundEventData` for `email.received`, `InboxEventData` for the [inbox events](https://postilon.com/docs/webhooks#inbox-events) and `TestEventData` for `webhook.test`. The inbox events are `inbox.created`, `inbox.updated`, `inbox.deleted`, `inbox.thread.created`, `inbox.email.received`, `inbox.email.sent`, `inbox.thread.folder.updated`, `inbox.thread.read.updated`, `inbox.thread.labels.updated`, `inbox.thread.assigned`, `inbox.thread.unassigned` and the drafts' `inbox.draft.created`, `inbox.draft.updated`, `inbox.draft.deleted` and `inbox.draft.sent`; each sets the `InboxEventData` fields it concerns, such as `Thread` and `Email` (the message without its HTML and text) for `inbox.email.received`. `SubscribedEvents: []string{"*"}` gets every type, including those added later. `client.Webhooks.VerifySignature(...)` is the same function. Answer with a `2xx` within 8 seconds and do slow work afterwards. Events can arrive more than once and out of order, so use the event `ID` to ignore duplicates. See [Webhooks](https://postilon.com/docs/webhooks).
 
 ## Receive email
 
@@ -226,6 +228,17 @@ contact, err := client.Contacts.Create(ctx, &postilon.CreateContactParams{
 
 _, err = client.Contacts.Update(ctx, "jane@example.com", &postilon.UpdateContactParams{
 	Unsubscribed: postilon.Bool(true),
+})
+```
+
+A segment with `Conditions` is [dynamic](https://postilon.com/docs/audience#dynamic-segments): it holds the contacts that meet them, kept up to date as contacts change. `client.Segments.Preview` counts them first.
+
+```go
+segment, err := client.Segments.Create(ctx, &postilon.SegmentParams{
+	Name: "Pro customers",
+	Conditions: &postilon.SegmentConditions{
+		Type: "rule", Field: "contact.properties.plan", Operator: "eq", Value: "pro",
+	},
 })
 ```
 
@@ -319,6 +332,14 @@ steps := []postilon.AutomationStep{
 
 While it waits, the run's step has `Status` `waiting`, the `EventName` and the time it waits `Until`; afterwards the `Reason` `received` or `timed_out`. `RetryRun` retries a `failed` run as a new run (once, within 30 days, if it sent no email) or a `quota_exceeded` run at once, and returns the run that goes on; the new run has `RetryOf`, the failed one `RetriedRunID`. It can send real email.
 
+[Exit events](https://postilon.com/docs/automations#exit-events) end a contact's run early, wherever it is, with the `Status` `exited`:
+
+```go
+_, err := client.Automations.Update(ctx, "aut_…", &postilon.UpdateAutomationParams{
+	ExitEvents: &[]postilon.AutomationExitEvent{{EventName: "order.paid"}},
+})
+```
+
 ## API keys and credits
 
 The `Token` of a new API key is returned only once, so store it right away:
@@ -333,7 +354,7 @@ created, err := client.APIKeys.Create(ctx, &postilon.CreateAPIKeyParams{
 sent, err := client.Emails.List(ctx, &postilon.ListEmailsParams{APIKeyID: created.APIKey.ID})
 ```
 
-`CreateAPIKeyParams` also takes `Environment` (`live` or `test`), `ExpiresInDays` and `DomainID`, which lets the key send only from that domain. A key cannot create one that may do more than itself (`403 insufficient_scope`). `Revoke` stops a key at once.
+`CreateAPIKeyParams` also takes `Environment` (`live` or `test`), `ExpiresInDays` and `DomainID`, which lets the key send only from that domain. With the scope `custom`, `Permissions` such as `map[string]string{"emails": "write", "domains": "read"}` open only those [parts of the API](https://postilon.com/docs/api#key-permissions). A key cannot create one that may do more than itself (`403 insufficient_scope`). `Revoke` stops a key at once.
 
 `client.Credits.Get` returns the `CreditBalance`, the `NextExpiry` and `LiveSent24h`, and `ListLedger` every change of the balance, newest first. Credits are bought in the dashboard.
 
@@ -363,7 +384,7 @@ for _, thread := range threads.Data {
 }
 ```
 
-`client.Inboxes.SendEmail` starts a new thread. Sending from an inbox needs a live key and costs one credit per recipient.
+`client.Inboxes.SendEmail` starts a new thread, `Forward` sends a message on with its attachments, and `CreateDraft` saves a reply or a new email that your team can change before `SendDraft`. `UpdateThread` with `AssigneeEmail` assigns a thread to a member. Sending from an inbox needs a live key and costs one credit per recipient.
 
 ## License
 

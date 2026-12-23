@@ -39,14 +39,44 @@ type Tag struct {
 	Value string `json:"value"`
 }
 
-// Attachment is a file sent with an email: either Content (sent in Base64), or the FileID of a
-// file uploaded with Files.Upload. ContentID shows it inline in the HTML as cid:<ContentID>.
+// Attachment is a file sent with an email: Content (sent in Base64), the FileID of a file
+// uploaded with Files.Upload, or in Path the public URL of a file, which Postilon downloads when it
+// accepts the email. ContentID shows it inline in the HTML as cid:<ContentID>.
 type Attachment struct {
 	Filename    string `json:"filename,omitempty"`
 	ContentType string `json:"content_type,omitempty"`
 	Content     []byte `json:"content,omitempty"`
 	FileID      string `json:"file_id,omitempty"`
+	Path        string `json:"path,omitempty"`
 	ContentID   string `json:"content_id,omitempty"`
+	// SizeBytes is the file's size, in an email read from the API; it is ignored when sending.
+	SizeBytes int `json:"size_bytes,omitempty"`
+}
+
+// EmailThrottle lets at most Limit emails with the same Key reach one person within Window; others
+// fail and cost nothing.
+type EmailThrottle struct {
+	// Key is a name for this kind of email, such as low-stock: at most 100 characters.
+	Key string `json:"key"`
+	// Limit is 1 to 100; 0 means 1.
+	Limit int `json:"limit,omitempty"`
+	// Window is a whole number and a unit, such as "10 minutes", "1 day" or "2 weeks": 1 minute to
+	// 30 days.
+	Window string `json:"window"`
+}
+
+// EmailDigest makes one email of all those with the same Key to one person: the first waits for
+// Window, and the others only add their variables to it. The content has {{digest.count}} and
+// {{#each digest.items}}.
+type EmailDigest struct {
+	// Key is a name for this kind of email, such as comments: at most 100 characters.
+	Key string `json:"key"`
+	// Window is a whole number and a unit, such as "30 minutes" or "1 day": 1 minute to 30 days, from
+	// the first email.
+	Window string `json:"window"`
+	// Count is how many requests the email stands for, in an email read from the API; it is ignored
+	// when sending.
+	Count int `json:"count,omitempty"`
 }
 
 // SendEmailParams is the body of POST /v1/emails.
@@ -68,6 +98,8 @@ type SendEmailParams struct {
 	// Variables fills {{ variable }} placeholders. A template's number variable takes a string
 	// that is a number, such as "19.90".
 	Variables map[string]string `json:"variables,omitempty"`
+	// Values are more variables, of any type: lists for {{#each}}, objects, numbers and booleans.
+	Values map[string]any `json:"-"`
 	// Template is Resend's form of TemplateID and Variables; set one form or the other.
 	Template    *TemplateRef `json:"template,omitempty"`
 	Attachments []Attachment `json:"attachments,omitempty"`
@@ -76,10 +108,30 @@ type SendEmailParams struct {
 	Tags    []Tag             `json:"tags,omitempty"`
 	// ScheduledAt sends the email at this time instead of now.
 	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
+	// ExpiresAt is when the email is no longer of use, such as a sign-in code's: one not sent by then
+	// fails, and its credits are returned. It must be after ScheduledAt.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	// Stream is the sending stream; empty means the API key's stream, else transactional.
 	Stream string `json:"stream,omitempty"`
 	// StoreContent set to false deletes the content right after sending instead of after 30 days.
 	StoreContent *bool `json:"store_content,omitempty"`
+	// Language chooses the template's translation, such as id or pt-BR. Without one in the language,
+	// pt-BR takes pt, and then the template's main content. It needs a template.
+	Language string `json:"language,omitempty"`
+	// TopicID sends the email only to people who receive this topic; it fails for anyone who opted
+	// out of it.
+	TopicID string `json:"topic_id,omitempty"`
+	// Throttle sends the person only so many of these emails in a time window. The email then has
+	// one recipient.
+	Throttle *EmailThrottle `json:"throttle,omitempty"`
+	// Digest collects emails of this kind to the person into one; a later one returns the ID of the
+	// email it joined. The email then has one recipient, no Attachments and no ScheduledAt. It does
+	// not work in a batch.
+	Digest *EmailDigest `json:"digest,omitempty"`
+	// OpenTracking and ClickTracking say whether this email is tracked, whatever the domain's settings;
+	// nil follows the domain.
+	OpenTracking  *bool `json:"open_tracking,omitempty"`
+	ClickTracking *bool `json:"click_tracking,omitempty"`
 
 	// IdempotencyKey is sent as the Idempotency-Key header, not in the body. A retry with the
 	// same key and body returns the original response instead of sending again; the same key
@@ -93,6 +145,66 @@ type TemplateRef struct {
 	// ID is the template's ID or its alias.
 	ID        string            `json:"id"`
 	Variables map[string]string `json:"variables,omitempty"`
+	// Values are more variables, of any type, as in SendEmailParams.
+	Values map[string]any `json:"-"`
+}
+
+// MarshalJSON sends Variables and Values as one variables object.
+func (p SendEmailParams) MarshalJSON() ([]byte, error) {
+	type params SendEmailParams
+	return json.Marshal(struct {
+		params
+		Variables map[string]any `json:"variables,omitempty"`
+	}{params(p), allVariables(p.Variables, p.Values)})
+}
+
+// MarshalJSON sends Variables and Values as one variables object.
+func (t TemplateRef) MarshalJSON() ([]byte, error) {
+	type ref TemplateRef
+	return json.Marshal(struct {
+		ref
+		Variables map[string]any `json:"variables,omitempty"`
+	}{ref(t), allVariables(t.Variables, t.Values)})
+}
+
+// MarshalJSON sends Variables and Values as one variables object.
+func (e BatchEmail) MarshalJSON() ([]byte, error) {
+	type email BatchEmail
+	return json.Marshal(struct {
+		email
+		Variables map[string]any `json:"variables,omitempty"`
+	}{email(e), allVariables(e.Variables, e.Values)})
+}
+
+// allVariables is both maps in one; a name in both has its value from values.
+func allVariables(variables map[string]string, values map[string]any) map[string]any {
+	all := make(map[string]any, len(variables)+len(values))
+	for k, v := range variables {
+		all[k] = v
+	}
+	for k, v := range values {
+		all[k] = v
+	}
+	return all
+}
+
+// EmailVariables are the variables an email was sent with. A list or an object is its JSON text.
+type EmailVariables map[string]string
+
+func (v *EmailVariables) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil || raw == nil {
+		return err
+	}
+	*v = make(EmailVariables, len(raw))
+	for k, value := range raw {
+		var s string
+		if json.Unmarshal(value, &s) != nil {
+			s = string(value)
+		}
+		(*v)[k] = s
+	}
+	return nil
 }
 
 // SendEmailResponse is the answer to Emails.Send.
@@ -113,6 +225,10 @@ type SendEmailResponse struct {
 type BatchEmail struct {
 	To        string            `json:"to"`
 	Variables map[string]string `json:"variables,omitempty"`
+	// Language chooses the template's translation for this email, as in SendEmailParams.
+	Language string `json:"language,omitempty"`
+	// Values are more variables, of any type, as in SendEmailParams.
+	Values map[string]any `json:"-"`
 	// ScheduledAt sends this email at this time instead of now.
 	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
 }
@@ -131,15 +247,53 @@ type SendBatchParams struct {
 	// Stream is the sending stream of the whole batch; empty means the API key's stream, else
 	// transactional.
 	Stream string `json:"stream,omitempty"`
+	// TopicID sends the emails only to people who receive this topic; an email to anyone who opted
+	// out of it fails.
+	TopicID string `json:"topic_id,omitempty"`
+	// Throttle sends each person only so many of these emails in a time window.
+	Throttle *EmailThrottle `json:"throttle,omitempty"`
+	// OpenTracking and ClickTracking say whether these emails are tracked, whatever the domain's settings;
+	// nil follows the domain.
+	OpenTracking  *bool `json:"open_tracking,omitempty"`
+	ClickTracking *bool `json:"click_tracking,omitempty"`
+	// ExpiresAt is when these emails are no longer of use, as in SendEmailParams.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	// Batch holds 1 to 100 emails.
 	Batch []BatchEmail `json:"batch"`
 }
 
-// SendBatchResponse lists the emails a batch queued.
+// BatchValidation says what an email that cannot be sent does to its batch, as in Resend.
+type BatchValidation string
+
+const (
+	// BatchValidationStrict, the default, refuses the whole batch.
+	BatchValidationStrict BatchValidation = "strict"
+	// BatchValidationPermissive leaves the email out, lists it in SendBatchResponse.Errors and
+	// sends the others.
+	BatchValidationPermissive BatchValidation = "permissive"
+)
+
+// SendBatchOptions are the optional settings of SendBatch and SendBatchEmails, sent as headers.
+type SendBatchOptions struct {
+	// IdempotencyKey covers the whole batch, as SendEmailParams.IdempotencyKey does one email.
+	IdempotencyKey string
+	Validation     BatchValidation
+}
+
+// SendBatchResponse lists the emails a batch queued, in the order of the request.
 type SendBatchResponse struct {
 	Object string        `json:"object"`
 	Count  int           `json:"count"`
 	Data   []BatchResult `json:"data"`
+	// Errors lists the emails a batch with BatchValidationPermissive left out.
+	Errors []BatchError `json:"errors,omitempty"`
+}
+
+// BatchError says why a batch left out an email. Index is its place in the request, from 0.
+type BatchError struct {
+	Index   int    `json:"index"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
 // BatchResult is one email a batch queued.
@@ -171,6 +325,50 @@ type ListEmailsParams struct {
 	Stream string
 	// APIKeyID keeps emails sent with this API key, through the API or the SMTP relay.
 	APIKeyID string
+	// Tag keeps emails with this tag: name:value, such as category:receipt, or a tag's name for
+	// all its values.
+	Tag string
+	// TemplateID keeps emails sent with this template.
+	TemplateID string
+}
+
+// CheckEmailParams is an email or template to check; placeholders may stay in.
+type CheckEmailParams struct {
+	// From also has the sender checked: its domain is verified, and it is not a no-reply address.
+	From    string `json:"from,omitempty"`
+	Subject string `json:"subject,omitempty"`
+	HTML    string `json:"html,omitempty"`
+	Text    string `json:"text,omitempty"`
+}
+
+// EmailCheck is what a check found.
+type EmailCheck struct {
+	// Passed is whether no issue is an error.
+	Passed bool         `json:"passed"`
+	Issues []EmailIssue `json:"issues"`
+	// Links are the email's links and images, each once.
+	Links []CheckedLink `json:"links"`
+}
+
+// EmailIssue is a problem in an email.
+type EmailIssue struct {
+	// Code is such as broken_link or missing_text; new ones may be added.
+	Code string `json:"code"`
+	// Severity is error, which breaks the email, or warning, which may hurt how it is delivered or shown.
+	Severity string `json:"severity"`
+	Message  string `json:"message"`
+}
+
+// CheckedLink is a link or image of an email.
+type CheckedLink struct {
+	URL string `json:"url"`
+	// Type is link or image.
+	Type string `json:"type"`
+	// Status is ok, broken (not found), unreachable (no answer, or a server error), unverified (the
+	// site refused the check) or skipped (it has a placeholder, or comes after the first 50).
+	Status string `json:"status"`
+	// StatusCode is the HTTP status; 0 without an answer.
+	StatusCode int `json:"status_code"`
 }
 
 // EmailEvent is something that happened to an email, such as email.delivered.
@@ -198,7 +396,7 @@ type Email struct {
 	HTML        string            `json:"html,omitempty"`
 	Text        string            `json:"text,omitempty"`
 	Attachments []Attachment      `json:"attachments,omitempty"`
-	Variables   map[string]string `json:"variables,omitempty"`
+	Variables   EmailVariables    `json:"variables,omitempty"`
 	Headers     map[string]string `json:"headers,omitempty"`
 	TemplateID  string            `json:"template_id,omitempty"`
 	Tags        []Tag             `json:"tags,omitempty"`
@@ -217,6 +415,7 @@ type Email struct {
 	DKIMSigned      bool         `json:"dkim_signed"`
 	Events          []EmailEvent `json:"events"`
 	ScheduledAt     *time.Time   `json:"scheduled_at,omitempty"`
+	ExpiresAt       *time.Time   `json:"expires_at,omitempty"`
 	SentAt          *time.Time   `json:"sent_at,omitempty"`
 	DeliveredAt     *time.Time   `json:"delivered_at,omitempty"`
 	CreatedAt       time.Time    `json:"created_at"`
@@ -226,6 +425,18 @@ type Email struct {
 	// APIKeyID is the API key that sent it; empty for emails sent from the dashboard and
 	// broadcasts.
 	APIKeyID string `json:"api_key_id,omitempty"`
+	// Language is the language it was sent with, which chose the template's translation.
+	Language string `json:"language,omitempty"`
+	// TopicID is the topic it was sent with; empty without one.
+	TopicID string `json:"topic_id,omitempty"`
+	// Throttle is the throttle it was sent with; nil without one.
+	Throttle *EmailThrottle `json:"throttle,omitempty"`
+	// Digest is the digest it was sent with; nil without one.
+	Digest *EmailDigest `json:"digest,omitempty"`
+	// OpenTracking and ClickTracking are set when the send said whether to track the email; nil
+	// when the domain's settings decided.
+	OpenTracking  *bool `json:"open_tracking,omitempty"`
+	ClickTracking *bool `json:"click_tracking,omitempty"`
 }
 
 // Domains
@@ -257,6 +468,8 @@ type Domain struct {
 	DNSRecords           []DNSRecord `json:"dns_records"`
 	OpenTrackingEnabled  bool        `json:"open_tracking_enabled"`
 	ClickTrackingEnabled bool        `json:"click_tracking_enabled"`
+	// TLS is opportunistic, or enforced: email is not delivered to servers without TLS.
+	TLS string `json:"tls"`
 	// InboundDomain is the domain (or its subdomain) that receives email; empty while inbound is off.
 	InboundDomain string `json:"inbound_domain"`
 	// InboundRecord is the MX record the inbound domain needs; set on a single domain while
@@ -275,14 +488,34 @@ type CreateDomainParams struct {
 	// CustomReturnPath is the return path's subdomain, as in Resend ("send" makes it
 	// send.<domain>); empty means bounces. It cannot be changed once the domain is added.
 	CustomReturnPath string `json:"custom_return_path,omitempty"`
+	// TLS is opportunistic (when empty) or enforced: email is not delivered to servers without TLS.
+	TLS string `json:"tls,omitempty"`
 }
 
 // UpdateDomainParams changes a domain. Nil fields are left as they are.
 type UpdateDomainParams struct {
 	OpenTrackingEnabled  *bool `json:"open_tracking_enabled,omitempty"`
 	ClickTrackingEnabled *bool `json:"click_tracking_enabled,omitempty"`
+	// TLS is opportunistic, or enforced: email is not delivered to servers without TLS.
+	TLS *string `json:"tls,omitempty"`
 	// InboundDomain receives email on this domain or a subdomain of it; "" turns inbound off.
 	InboundDomain *string `json:"inbound_domain,omitempty"`
+}
+
+// DomainConnectLink is how a domain's DNS provider can add its records.
+type DomainConnectLink struct {
+	Object string `json:"object"`
+	// Supported is whether the provider can; only Cloudflare for now. The other fields are set when it is.
+	Supported   bool   `json:"supported"`
+	DNSProvider string `json:"dns_provider,omitempty"`
+	// Links is empty when DNS has every record.
+	Links []DomainConnectURL `json:"links,omitempty"`
+}
+
+// DomainConnectURL is a page of the DNS provider that adds records; Purpose is mail.
+type DomainConnectURL struct {
+	Purpose string `json:"purpose"`
+	URL     string `json:"url"`
 }
 
 // DomainVerification is the answer to Domains.Verify.
@@ -333,15 +566,23 @@ type SetTrackingDomainParams struct {
 type Template struct {
 	ID          string `json:"id"`
 	WorkspaceID string `json:"workspace_id"`
-	Name        string `json:"name"`
+	// Type is template, or layout: one that holds what templates share around {{ @content }}.
+	Type string `json:"type"`
+	Name string `json:"name"`
 	// Alias works wherever the template's ID does; nil for none.
-	Alias           *string            `json:"alias"`
+	Alias *string `json:"alias"`
+	// Folder is the folder the template is kept in, by name; nil for none.
+	Folder          *string            `json:"folder"`
 	SubjectTemplate string             `json:"subject_template"`
 	HTMLTemplate    string             `json:"html_template"`
 	TextTemplate    string             `json:"text_template"`
 	Variables       []TemplateVariable `json:"variables"`
 	// Design belongs to the dashboard's visual editor; null for a template written as HTML.
 	Design json.RawMessage `json:"design"`
+	// Translations is the content in other languages; an email's Language chooses one.
+	Translations []TemplateTranslation `json:"translations"`
+	// LayoutID is the layout the content is sent in; nil for none.
+	LayoutID *string `json:"layout_id"`
 	// Status is draft until the template is first published, then published.
 	Status      string     `json:"status"`
 	PublishedAt *time.Time `json:"published_at"`
@@ -358,11 +599,39 @@ type Template struct {
 type TemplateVariable struct {
 	// Key is letters, digits and underscores, as in {{ order_id }}.
 	Key string `json:"key"`
-	// Type is string (also when empty) or number.
+	// Type is string (also when empty), number or list, for {{#each}}.
 	Type string `json:"type,omitempty"`
 	// FallbackValue is a string for a string variable, a number (float64 when decoded) for a
-	// number variable, or nil for none.
+	// number variable, or nil for none, as always for a list.
 	FallbackValue any `json:"fallback_value"`
+}
+
+// TemplateVersion is a version a template was published in. The highest is the one emails use.
+type TemplateVersion struct {
+	TemplateID string `json:"template_id"`
+	// Version counts from 1.
+	Version         int       `json:"version"`
+	SubjectTemplate string    `json:"subject_template"`
+	PublishedAt     time.Time `json:"published_at"`
+	// The rest is there from GetVersion only.
+	HTMLTemplate string                `json:"html_template,omitempty"`
+	TextTemplate string                `json:"text_template,omitempty"`
+	Variables    []TemplateVariable    `json:"variables,omitempty"`
+	Design       json.RawMessage       `json:"design,omitempty"`
+	Translations []TemplateTranslation `json:"translations,omitempty"`
+	LayoutID     *string               `json:"layout_id,omitempty"`
+}
+
+// TemplateTranslation is a template's content in another language. Without a subject it takes the
+// main one, and without HTML and text the main body.
+type TemplateTranslation struct {
+	// Language is a language tag, such as id or pt-BR; each language once.
+	Language        string `json:"language"`
+	SubjectTemplate string `json:"subject_template,omitempty"`
+	HTMLTemplate    string `json:"html_template,omitempty"`
+	TextTemplate    string `json:"text_template,omitempty"`
+	// Design is as in Template.
+	Design json.RawMessage `json:"design,omitempty"`
 }
 
 // CreateTemplateParams is the body of POST /v1/templates. Name is required.
@@ -370,7 +639,9 @@ type CreateTemplateParams struct {
 	Name string `json:"name"`
 	// Alias is unique in the workspace (409 template_alias_taken): 1 to 64 lowercase letters,
 	// digits, hyphens and underscores, such as reset-password.
-	Alias           string `json:"alias,omitempty"`
+	Alias string `json:"alias,omitempty"`
+	// Folder is the folder to keep the template in, by name: one line of at most 60 characters.
+	Folder          string `json:"folder,omitempty"`
 	SubjectTemplate string `json:"subject_template,omitempty"`
 	HTMLTemplate    string `json:"html_template,omitempty"`
 	TextTemplate    string `json:"text_template,omitempty"`
@@ -378,13 +649,22 @@ type CreateTemplateParams struct {
 	Variables []TemplateVariable `json:"variables,omitempty"`
 	// Design is the dashboard's visual editor's blocks and theme, as Template.Design returns them.
 	Design json.RawMessage `json:"design,omitempty"`
+	// Translations is the content in other languages, at most 50.
+	Translations []TemplateTranslation `json:"translations,omitempty"`
+	// Type is template (also when empty) or layout, whose HTML and text each need {{ @content }}
+	// once, where the content of the templates that use it goes. It cannot change later.
+	Type string `json:"type,omitempty"`
+	// LayoutID is the layout to send the content in, by its ID or alias.
+	LayoutID string `json:"layout_id,omitempty"`
 }
 
 // UpdateTemplateParams changes a template's draft. Empty fields keep their current value.
 type UpdateTemplateParams struct {
 	Name string `json:"name,omitempty"`
 	// Alias replaces the alias; nil keeps it and a pointer to "" removes it.
-	Alias           *string `json:"alias,omitempty"`
+	Alias *string `json:"alias,omitempty"`
+	// Folder replaces the folder; nil keeps it and a pointer to "" takes the template out.
+	Folder          *string `json:"folder,omitempty"`
 	SubjectTemplate string  `json:"subject_template,omitempty"`
 	HTMLTemplate    string  `json:"html_template,omitempty"`
 	TextTemplate    string  `json:"text_template,omitempty"`
@@ -393,6 +673,10 @@ type UpdateTemplateParams struct {
 	// Design replaces the visual editor's design; nil keeps it, unless HTMLTemplate is set, and
 	// json.RawMessage("null") makes it an HTML template.
 	Design json.RawMessage `json:"design,omitempty"`
+	// Translations replaces the whole list; nil keeps it and a pointer to an empty list clears it.
+	Translations *[]TemplateTranslation `json:"translations,omitempty"`
+	// LayoutID replaces the layout; nil keeps it and a pointer to "" removes it.
+	LayoutID *string `json:"layout_id,omitempty"`
 }
 
 // Files
@@ -515,7 +799,77 @@ type InboundEmail struct {
 	Spam            bool       `json:"spam"`
 	CreditsUsed     int        `json:"credits_used"`
 	ContentPurgedAt *time.Time `json:"content_purged_at,omitempty"`
-	CreatedAt       time.Time  `json:"created_at"`
+	// Forwards is only set by Inbound.Get.
+	Forwards  []InboundForward `json:"forwards,omitempty"`
+	CreatedAt time.Time        `json:"created_at"`
+}
+
+// InboundForward is one time a received email was forwarded, or could not be.
+type InboundForward struct {
+	To []string `json:"to"`
+	// Automatic is true for a forwarding rule's.
+	Automatic bool `json:"automatic"`
+	// EmailID is the forwarded email; empty when it could not be sent.
+	EmailID string `json:"email_id"`
+	// Status is the forwarded email's, or not_sent.
+	Status string `json:"status"`
+	// Error says why it could not be sent.
+	Error     string    `json:"error,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// ForwardInboundParams is the body of Inbound.Forward.
+type ForwardInboundParams struct {
+	// To has up to 50 addresses.
+	To []string `json:"to"`
+	// From is an address on a verified domain. Empty: the address that received the email, under
+	// its sender's name.
+	From string `json:"from,omitempty"`
+	// IdempotencyKey is sent as the Idempotency-Key header.
+	IdempotencyKey string `json:"-"`
+}
+
+// ForwardingRule sends the emails received at an address, or at a whole inbound domain, on to
+// other addresses. A rule with conditions takes only emails that meet both; one without takes those
+// that no other rule of the recipient took.
+type ForwardingRule struct {
+	ID          string `json:"id"`
+	WorkspaceID string `json:"workspace_id"`
+	DomainID    string `json:"domain_id"`
+	// Recipient is an address, or *@reply.acme.com for every address there without a rule of its own.
+	Recipient string `json:"recipient"`
+	// FromContains must be in the sender's name or address, in any case. Empty: any sender.
+	FromContains string `json:"from_contains"`
+	// SubjectContains must be in the subject, in any case. Empty: any subject.
+	SubjectContains string   `json:"subject_contains"`
+	ForwardTo       []string `json:"forward_to"`
+	Enabled         bool     `json:"enabled"`
+	// Receiving is false when the recipient is no longer on an inbound domain.
+	Receiving bool      `json:"receiving"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// CreateForwardingRuleParams is the body of ForwardingRules.Create.
+type CreateForwardingRuleParams struct {
+	Recipient string `json:"recipient"`
+	// FromContains and SubjectContains limit the rule to emails whose sender's name or address, and
+	// whose subject, contain them, in any case.
+	FromContains    string `json:"from_contains,omitempty"`
+	SubjectContains string `json:"subject_contains,omitempty"`
+	// ForwardTo has 1 to 5 addresses; each gets its own copy.
+	ForwardTo []string `json:"forward_to"`
+	// Enabled is true when nil.
+	Enabled *bool `json:"enabled,omitempty"`
+}
+
+// UpdateForwardingRuleParams changes the fields that are set.
+type UpdateForwardingRuleParams struct {
+	// FromContains and SubjectContains remove the condition when they point to "".
+	FromContains    *string  `json:"from_contains,omitempty"`
+	SubjectContains *string  `json:"subject_contains,omitempty"`
+	ForwardTo       []string `json:"forward_to,omitempty"`
+	Enabled         *bool    `json:"enabled,omitempty"`
 }
 
 // ListInboundParams filters GET /v1/inbound.
@@ -539,6 +893,9 @@ type Webhook struct {
 	// SubscribedEvents lists event types, or "*" for every type, including those added later.
 	SubscribedEvents []string `json:"subscribed_events"`
 	IsActive         bool     `json:"is_active"`
+	// Batch is whether events are collected for a few seconds and sent as an array of up to 100
+	// in one request.
+	Batch bool `json:"batch"`
 	// FailingSince is when the endpoint's current run of failed deliveries began; nil after a
 	// 2xx. Postilon turns it off after three days.
 	FailingSince *time.Time `json:"failing_since,omitempty"`
@@ -556,6 +913,9 @@ type CreateWebhookParams struct {
 	// SubscribedEvents, such as email.bounced or inbox.email.received; leave empty to receive
 	// every type there is now, or list "*" to also receive those added later.
 	SubscribedEvents []string `json:"subscribed_events,omitempty"`
+	// Batch collects events for up to 5 seconds and posts an array of up to 100 events
+	// ([]WebhookEvent) in one request.
+	Batch bool `json:"batch,omitempty"`
 }
 
 // UpdateWebhookParams changes a webhook. Nil and empty fields are left as they are.
@@ -564,6 +924,7 @@ type UpdateWebhookParams struct {
 	Description      *string  `json:"description,omitempty"`
 	SubscribedEvents []string `json:"subscribed_events,omitempty"`
 	IsActive         *bool    `json:"is_active,omitempty"`
+	Batch            *bool    `json:"batch,omitempty"`
 }
 
 // WebhookDelivery is one attempt to deliver an event, retried until it succeeds or fails.
@@ -573,7 +934,7 @@ type WebhookDelivery struct {
 	WorkspaceID string `json:"workspace_id"`
 	URL         string `json:"url"`
 	EventType   string `json:"event_type"`
-	// Payload is the JSON body that was sent.
+	// Payload is the event's JSON. An endpoint with Batch got it in an array with others.
 	Payload        string `json:"payload"`
 	Signature      string `json:"signature"`
 	ResponseStatus int    `json:"response_status"`
@@ -593,9 +954,11 @@ type ListWebhookDeliveriesParams struct {
 	WebhookID string
 }
 
-// WebhookEvent is the JSON body Postilon posts to a webhook endpoint. Decode Data by Type:
+// WebhookEvent is the JSON body Postilon posts to a webhook endpoint; one with Batch gets an
+// array of them. Decode Data by Type:
 // EmailEventData for email.sent, email.delivered and the other email events,
-// InboundEventData for email.received, InboxEventData for the inbox.* events, and
+// InboundEventData for email.received, Contact for contact.*, Domain for domain.*, Suppression
+// for suppression.* (each as it was, for a deletion), InboxEventData for the inbox.* events, and
 // TestEventData for webhook.test.
 type WebhookEvent struct {
 	ID          string          `json:"id"`
@@ -650,8 +1013,9 @@ type InboundAuth struct {
 
 // InboxEventData is the Data of an inbox event: inbox.created, inbox.updated, inbox.deleted,
 // inbox.thread.created, inbox.email.received, inbox.email.sent, inbox.thread.folder.updated,
-// inbox.thread.read.updated or inbox.thread.labels.updated. Each has Source and InboxID; the
-// other fields are set by the events they concern.
+// inbox.thread.read.updated, inbox.thread.labels.updated, inbox.thread.assigned,
+// inbox.thread.unassigned, inbox.draft.created, inbox.draft.updated, inbox.draft.deleted or
+// inbox.draft.sent. Each has Source and InboxID; the other fields are set by the events they concern.
 type InboxEventData struct {
 	// Source is api, dashboard, or system for mail received and sent.
 	Source  string `json:"source"`
@@ -659,7 +1023,7 @@ type InboxEventData struct {
 	// Inbox is set by inbox.created and inbox.updated.
 	Inbox *Inbox `json:"inbox,omitempty"`
 	// ThreadID and Thread, the thread as Inboxes.GetThread returns it right after the change, are
-	// set by the thread and message events.
+	// set by the thread and message events, and by those of a reply's draft.
 	ThreadID string       `json:"thread_id,omitempty"`
 	Thread   *InboxThread `json:"thread,omitempty"`
 	// EmailID and Email are set by inbox.thread.created, inbox.email.received and inbox.email.sent.
@@ -673,6 +1037,32 @@ type InboxEventData struct {
 	// Added and Removed are the labels of inbox.thread.labels.updated.
 	Added   []InboxLabel `json:"added,omitempty"`
 	Removed []InboxLabel `json:"removed,omitempty"`
+	// AssigneeEmail and AssignedByEmail, empty for an API key, are set by inbox.thread.assigned.
+	AssigneeEmail   string `json:"assignee_email,omitempty"`
+	AssignedByEmail string `json:"assigned_by_email,omitempty"`
+	// PreviousAssigneeEmail is set by inbox.thread.unassigned, and by inbox.thread.assigned when
+	// someone else had the thread.
+	PreviousAssigneeEmail string `json:"previous_assignee_email,omitempty"`
+	// DraftID is set by the draft events, and Draft, without its HTML and text, by all of them but
+	// inbox.draft.deleted. inbox.draft.sent also sets EmailID.
+	DraftID string           `json:"draft_id,omitempty"`
+	Draft   *InboxEventDraft `json:"draft,omitempty"`
+}
+
+// InboxEventDraft is a draft as an inbox event carries it, without its HTML and text: read them with
+// Inboxes.GetDraft.
+type InboxEventDraft struct {
+	ID             string    `json:"id"`
+	Type           string    `json:"type"`
+	ThreadID       *string   `json:"thread_id"`
+	ReplyToEmailID *string   `json:"reply_to_email_id"`
+	ReplyAll       bool      `json:"reply_all"`
+	To             []string  `json:"to"`
+	Cc             []string  `json:"cc"`
+	Bcc            []string  `json:"bcc"`
+	Subject        string    `json:"subject"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 // InboxEventEmail is a thread's message as an inbox event carries it, without its HTML and text:
@@ -765,17 +1155,19 @@ type InboxThread struct {
 	InboxID string `json:"inbox_id"`
 	Subject string `json:"subject"`
 	// Folder is inbox, sent, archive, spam or trash.
-	Folder        string       `json:"folder"`
-	Labels        []InboxLabel `json:"labels"`
-	Read          bool         `json:"read"`
-	From          string       `json:"from"`
-	To            []string     `json:"to"`
-	EmailCount    int          `json:"email_count"`
-	UnreadCount   int          `json:"unread_count"`
-	HasAttachment bool         `json:"has_attachment"`
-	Snippet       string       `json:"snippet"`
-	ReceivedAt    time.Time    `json:"received_at"`
-	CreatedAt     time.Time    `json:"created_at"`
+	Folder string       `json:"folder"`
+	Labels []InboxLabel `json:"labels"`
+	Read   bool         `json:"read"`
+	// AssigneeEmail is the member the thread is assigned to; nil for nobody.
+	AssigneeEmail *string   `json:"assignee_email"`
+	From          string    `json:"from"`
+	To            []string  `json:"to"`
+	EmailCount    int       `json:"email_count"`
+	UnreadCount   int       `json:"unread_count"`
+	HasAttachment bool      `json:"has_attachment"`
+	Snippet       string    `json:"snippet"`
+	ReceivedAt    time.Time `json:"received_at"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 // ListThreadsParams filters GET /v1/inboxes/{inbox_id}/threads. Limit defaults to 50 (at most 100).
@@ -789,7 +1181,9 @@ type ListThreadsParams struct {
 	Labels []string
 	// Read keeps read (true) or unread (false) threads.
 	Read *bool
-	Q    string
+	// Assignee is a member's email address, or none for the threads assigned to nobody.
+	Assignee string
+	Q        string
 }
 
 // UpdateThreadParams changes a thread. Nil and empty fields are left as they are.
@@ -797,6 +1191,8 @@ type UpdateThreadParams struct {
 	Read *bool `json:"read,omitempty"`
 	// Folder is inbox, archive, spam or trash.
 	Folder string `json:"folder,omitempty"`
+	// AssigneeEmail is the email address of an active member; "" assigns the thread to nobody.
+	AssigneeEmail *string `json:"assignee_email,omitempty"`
 }
 
 // InboxAttachment describes an attachment of a thread's message. Download a received one with
@@ -825,6 +1221,8 @@ type InboxMessage struct {
 	Text        string            `json:"text"`
 	Attachments []InboxAttachment `json:"attachments"`
 	Read        bool              `json:"read"`
+	// ForwardedEmailID is the message of the thread that a sent one forwards.
+	ForwardedEmailID string `json:"forwarded_email_id,omitempty"`
 	// Status is a sent message's delivery status, such as delivered.
 	Status          string     `json:"status,omitempty"`
 	ContentPurgedAt *time.Time `json:"content_purged_at,omitempty"`
@@ -861,7 +1259,82 @@ type ReplyParams struct {
 	IdempotencyKey string `json:"-"`
 }
 
-// InboxEmailResponse is the answer to Inboxes.SendEmail and Inboxes.Reply.
+// ForwardParams is the body of POST …/threads/{thread_id}/emails/{email_id}/forward. The subject
+// defaults to Fwd: and the message's.
+type ForwardParams struct {
+	To      []string `json:"to"`
+	Cc      []string `json:"cc,omitempty"`
+	Bcc     []string `json:"bcc,omitempty"`
+	Subject string   `json:"subject,omitempty"`
+	// HTML and Text are a note above the forwarded message.
+	HTML string `json:"html,omitempty"`
+	Text string `json:"text,omitempty"`
+	// Attachments are files besides those of the message, which are always sent.
+	Attachments []Attachment `json:"attachments,omitempty"`
+
+	// IdempotencyKey is sent as the Idempotency-Key header, as for SendEmailParams.
+	IdempotencyKey string `json:"-"`
+}
+
+// InboxDraft is an email the inbox has not sent yet (drf_…). Every member of the workspace sees it.
+type InboxDraft struct {
+	Object  string `json:"object"`
+	ID      string `json:"id"`
+	InboxID string `json:"inbox_id"`
+	// Type is reply, an answer to ReplyToEmailID in ThreadID, or standalone, which starts a thread.
+	Type           string  `json:"type"`
+	ThreadID       *string `json:"thread_id"`
+	ReplyToEmailID *string `json:"reply_to_email_id"`
+	// ReplyAll also sends a reply to the message's other recipients.
+	ReplyAll  bool      `json:"reply_all"`
+	To        []string  `json:"to"`
+	Cc        []string  `json:"cc"`
+	Bcc       []string  `json:"bcc"`
+	Subject   string    `json:"subject"`
+	HTML      string    `json:"html"`
+	Text      string    `json:"text"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// ListDraftsParams filters GET /v1/inboxes/{inbox_id}/drafts. Limit defaults to 50 (at most 100).
+type ListDraftsParams struct {
+	Limit  int
+	Offset int
+	// ThreadID keeps the drafts that answer messages of this thread.
+	ThreadID string
+}
+
+// CreateDraftParams is the body of POST /v1/inboxes/{inbox_id}/drafts. Addresses are checked when the
+// draft is sent.
+type CreateDraftParams struct {
+	// ThreadID and ReplyToEmailID name the message the draft answers; leave both empty for a new email.
+	ThreadID       string `json:"thread_id,omitempty"`
+	ReplyToEmailID string `json:"reply_to_email_id,omitempty"`
+	// To defaults to whom a reply goes to.
+	To      []string `json:"to,omitempty"`
+	Cc      []string `json:"cc,omitempty"`
+	Bcc     []string `json:"bcc,omitempty"`
+	Subject string   `json:"subject,omitempty"`
+	HTML    string   `json:"html,omitempty"`
+	Text    string   `json:"text,omitempty"`
+	// ReplyAll is only for a reply.
+	ReplyAll bool `json:"reply_all,omitempty"`
+}
+
+// UpdateDraftParams changes a draft. Nil fields are left as they are; giving HTML or Text replaces
+// both.
+type UpdateDraftParams struct {
+	To       *[]string `json:"to,omitempty"`
+	Cc       *[]string `json:"cc,omitempty"`
+	Bcc      *[]string `json:"bcc,omitempty"`
+	Subject  *string   `json:"subject,omitempty"`
+	HTML     *string   `json:"html,omitempty"`
+	Text     *string   `json:"text,omitempty"`
+	ReplyAll *bool     `json:"reply_all,omitempty"`
+}
+
+// InboxEmailResponse is the answer to Inboxes.SendEmail, Reply, Forward and SendDraft.
 type InboxEmailResponse struct {
 	SendEmailResponse
 	ThreadID string `json:"thread_id"`
@@ -904,6 +1377,8 @@ type CreateContactParams struct {
 	Properties map[string]any      `json:"properties,omitempty"`
 	Segments   []SegmentRef        `json:"segments,omitempty"`
 	Topics     []TopicSubscription `json:"topics,omitempty"`
+	// Consent is how the person agreed, kept in the contact's consent records (ListConsents).
+	Consent *Consent `json:"consent,omitempty"`
 }
 
 // UpdateContactParams changes a contact. Nil and empty fields are left as they are.
@@ -915,6 +1390,8 @@ type UpdateContactParams struct {
 	Properties map[string]any      `json:"properties,omitempty"`
 	Segments   []SegmentRef        `json:"segments,omitempty"`
 	Topics     []TopicSubscription `json:"topics,omitempty"`
+	// Consent is how the person agreed, kept in the contact's consent records (ListConsents).
+	Consent *Consent `json:"consent,omitempty"`
 }
 
 // ListContactsParams filters GET /v1/contacts.
@@ -933,6 +1410,34 @@ type ContactTopic struct {
 	Name         string `json:"name"`
 	Description  string `json:"description"`
 	Subscription string `json:"subscription"`
+}
+
+// Consent is what you know about how a contact agreed to your email: set Place, Text or both.
+type Consent struct {
+	// Place is where the person agreed, such as "Checkout page": at most 200 characters.
+	Place string `json:"place,omitempty"`
+	// Text is the words they agreed to: at most 2,000 characters.
+	Text string `json:"text,omitempty"`
+	// GivenAt is when, if not now.
+	GivenAt *time.Time `json:"given_at,omitempty"`
+}
+
+// ContactConsent is one change of a contact's subscriptions: how it came to get your marketing
+// email, or stopped.
+type ContactConsent struct {
+	Subscription string `json:"subscription"` // opt_in or opt_out
+	// TopicID and TopicName are the topic, with its name at the time; nil for marketing email as a
+	// whole (Contact.Unsubscribed).
+	TopicID   *string `json:"topic_id"`
+	TopicName *string `json:"topic_name"`
+	// Source is what made the change: api, dashboard, import, form, form_confirmed (double opt-in),
+	// automation, preference_page, unsubscribe_page or one_click (the mail app's unsubscribe button).
+	Source string `json:"source"`
+	// SourceID is the ID of the API key, user, import, form, automation or email.
+	SourceID string `json:"source_id,omitempty"`
+	// Consent is as given with the request; nil without one.
+	Consent   *Consent  `json:"consent,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // ImportColumnMap names the CSV column of each field. Properties maps a property key to a column.
@@ -1008,11 +1513,34 @@ type Segment struct {
 	Name         string    `json:"name"`
 	ContactCount int       `json:"contact_count"`
 	CreatedAt    time.Time `json:"created_at"`
+	// Conditions are those of a dynamic segment; nil for one filled by hand.
+	Conditions *SegmentConditions `json:"conditions"`
 }
 
-// SegmentParams is the body of POST /v1/segments and PATCH /v1/segments/{id}.
+// SegmentConditions chooses who is in a dynamic segment: one rule, or all ("and") or any ("or") of
+// up to 20, nested at most 3 deep.
+type SegmentConditions struct {
+	// Type is rule, and or or.
+	Type string `json:"type"`
+	// Field is contact.email, contact.first_name, contact.last_name, contact.unsubscribed,
+	// contact.created_at, contact.properties.<key> or topic.<topic_id> (true when the contact
+	// receives it).
+	Field string `json:"field,omitempty"`
+	// Operator is eq, neq, gt, gte, lt, lte, contains, starts_with, ends_with, exists or is_empty, or
+	// for contact.created_at within_days or older_than_days.
+	Operator string `json:"operator,omitempty"`
+	// Value has the field's type; it is a number of days for contact.created_at.
+	Value any                 `json:"value,omitempty"`
+	Rules []SegmentConditions `json:"rules,omitempty"`
+}
+
+// SegmentParams is the body of POST /v1/segments and PATCH /v1/segments/{id}. An update changes only
+// the fields that are set.
 type SegmentParams struct {
-	Name string `json:"name"`
+	Name string `json:"name,omitempty"`
+	// Conditions make a new segment dynamic, or replace a dynamic segment's; a segment filled by hand
+	// takes none.
+	Conditions *SegmentConditions `json:"conditions,omitempty"`
 }
 
 // Topic is a kind of email contacts subscribe to or leave.
@@ -1042,6 +1570,93 @@ type UpdateTopicParams struct {
 	Name        string  `json:"name,omitempty"`
 	Description *string `json:"description,omitempty"`
 	Visibility  string  `json:"visibility,omitempty"`
+}
+
+// Form is a public page, and an address for your own HTML form, that adds people to the Audience.
+type Form struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Status is active or paused; a paused form takes no signups.
+	Status         string      `json:"status"`
+	Title          string      `json:"title"`
+	Description    string      `json:"description"`
+	Fields         []FormField `json:"fields"`
+	ButtonLabel    string      `json:"button_label"`
+	SuccessMessage string      `json:"success_message"`
+	// RedirectURL is where people go after signing up, or after confirming; empty for the message.
+	RedirectURL string   `json:"redirect_url"`
+	SegmentIDs  []string `json:"segment_ids"`
+	TopicIDs    []string `json:"topic_ids"`
+	// DoubleOptIn: people must confirm from an email before they become a contact.
+	DoubleOptIn  bool             `json:"double_opt_in"`
+	Confirmation FormConfirmation `json:"confirmation"`
+	// URL is the form's page, which also takes its signups.
+	URL string `json:"url"`
+	// Signups counts the people who signed up; with double opt-in, those who confirmed.
+	Signups int `json:"signups"`
+	// Pending counts the signups that wait for their confirmation; they are deleted after 7 days.
+	Pending   int       `json:"pending"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// FormField is one input of a form.
+type FormField struct {
+	// Key is email (every form has it), first_name, last_name or a contact property's key.
+	Key   string `json:"key"`
+	Label string `json:"label,omitempty"`
+	// Type is string, number or boolean; the API sets it.
+	Type     string `json:"type,omitempty"`
+	Required bool   `json:"required"`
+}
+
+// FormConfirmation is the email that asks someone to confirm, and what the form says meanwhile.
+type FormConfirmation struct {
+	// From is an address on a verified domain.
+	From           string `json:"from,omitempty"`
+	Subject        string `json:"subject,omitempty"`
+	Text           string `json:"text,omitempty"`
+	ButtonLabel    string `json:"button_label,omitempty"`
+	PendingMessage string `json:"pending_message,omitempty"`
+}
+
+// FormParams is the body of POST /v1/forms, where Name is required, and PATCH /v1/forms/{id}. An
+// update changes only the fields that are set.
+type FormParams struct {
+	Name           string  `json:"name,omitempty"`
+	Status         string  `json:"status,omitempty"`
+	Title          string  `json:"title,omitempty"`
+	Description    *string `json:"description,omitempty"`
+	ButtonLabel    string  `json:"button_label,omitempty"`
+	SuccessMessage string  `json:"success_message,omitempty"`
+	RedirectURL    *string `json:"redirect_url,omitempty"`
+	// Fields, SegmentIDs and TopicIDs replace the whole list; point to an empty one to clear it.
+	Fields     *[]FormField `json:"fields,omitempty"`
+	SegmentIDs *[]string    `json:"segment_ids,omitempty"`
+	TopicIDs   *[]string    `json:"topic_ids,omitempty"`
+	// DoubleOptIn defaults to true, which needs Confirmation.From while the form is active.
+	DoubleOptIn  *bool             `json:"double_opt_in,omitempty"`
+	Confirmation *FormConfirmation `json:"confirmation,omitempty"`
+}
+
+// FormSubmission is the latest signup of an address with a form.
+type FormSubmission struct {
+	Email string `json:"email"`
+	// Fields is what the person filled in, by field key.
+	Fields map[string]any `json:"fields"`
+	// Status is pending or confirmed.
+	Status      string     `json:"status"`
+	ContactID   string     `json:"contact_id"`
+	SubmittedAt time.Time  `json:"submitted_at"`
+	ConfirmedAt *time.Time `json:"confirmed_at"`
+}
+
+// ListFormSubmissionsParams filters Forms.ListSubmissions.
+type ListFormSubmissionsParams struct {
+	// Status is pending or confirmed; empty for both.
+	Status string
+	Limit  int
+	Offset int
 }
 
 // MarketingUsage is the workspace's Marketing usage against its plan. A limit of -1 means none.
@@ -1089,27 +1704,69 @@ type Broadcast struct {
 	// Status is draft, scheduled, sending, sent or canceled.
 	Status string `json:"status"`
 	// StatusReason says why a scheduled broadcast went back to draft unsent: card_required,
-	// contacts_over_limit or marketing_limit_reached; empty otherwise.
-	StatusReason string          `json:"status_reason"`
-	ScheduledAt  *time.Time      `json:"scheduled_at"`
-	SentAt       *time.Time      `json:"sent_at"`
-	Recipients   int             `json:"recipients"`
-	CreatedAt    time.Time       `json:"created_at"`
-	UpdatedAt    time.Time       `json:"updated_at"`
-	Stats        *BroadcastStats `json:"stats,omitempty"`
+	// contacts_over_limit or marketing_limit_reached; empty otherwise. On a sent A/B test, it is why
+	// the winner did not go to the rest of the segment.
+	StatusReason string `json:"status_reason"`
+	// ABTest is nil without an A/B test.
+	ABTest      *BroadcastABTest `json:"ab_test"`
+	ScheduledAt *time.Time       `json:"scheduled_at"`
+	SentAt      *time.Time       `json:"sent_at"`
+	Recipients  int              `json:"recipients"`
+	CreatedAt   time.Time        `json:"created_at"`
+	UpdatedAt   time.Time        `json:"updated_at"`
+	Stats       *BroadcastStats  `json:"stats,omitempty"`
 }
 
 // BroadcastStats counts a sent broadcast's emails by outcome.
 type BroadcastStats struct {
-	Recipients   int `json:"recipients"`
-	Delivered    int `json:"delivered"`
-	Opened       int `json:"opened"`
-	Clicked      int `json:"clicked"`
-	Bounced      int `json:"bounced"`
-	Complained   int `json:"complained"`
-	Unsubscribed int `json:"unsubscribed"`
-	Failed       int `json:"failed"`
-	Canceled     int `json:"canceled"`
+	Recipients int `json:"recipients"`
+	Delivered  int `json:"delivered"`
+	Opened     int `json:"opened"`
+	// MachineOpened is how many of Opened were only loaded by the email app itself.
+	MachineOpened int `json:"machine_opened"`
+	Clicked       int `json:"clicked"`
+	Bounced       int `json:"bounced"`
+	Complained    int `json:"complained"`
+	Unsubscribed  int `json:"unsubscribed"`
+	Failed        int `json:"failed"`
+	Canceled      int `json:"canceled"`
+}
+
+// BroadcastABTest is version B of a broadcast and how it is tested: a sample of the segment gets
+// version A (the broadcast's own subject and preview text) or B, half each, and the better one goes
+// to the rest.
+type BroadcastABTest struct {
+	Subject       string `json:"subject"`
+	PreviewText   string `json:"preview_text"`
+	SamplePercent int    `json:"sample_percent"`
+	Metric        string `json:"metric"`
+	WaitHours     int    `json:"wait_hours"`
+	// WinnerAt is when the winner is chosen, once the test is sent; the broadcast is sending until then.
+	WinnerAt *time.Time `json:"winner_at"`
+	// Winner is a or b once chosen.
+	Winner string `json:"winner"`
+	// Stats count the test's own emails; only Broadcasts.Get has them.
+	Stats *BroadcastABTestStats `json:"stats,omitempty"`
+}
+
+// BroadcastABTestStats counts the emails of each version in an A/B test.
+type BroadcastABTestStats struct {
+	A BroadcastStats `json:"a"`
+	B BroadcastStats `json:"b"`
+}
+
+// BroadcastABTestParams adds an A/B test to a broadcast. Zero fields take their default.
+type BroadcastABTestParams struct {
+	// Subject and PreviewText are version B's; empty is the same as version A's.
+	Subject     string `json:"subject,omitempty"`
+	PreviewText string `json:"preview_text,omitempty"`
+	// SamplePercent is how much of the segment the test goes to, 10 to 100; 20 by default. With 100,
+	// all of it gets A or B.
+	SamplePercent int `json:"sample_percent,omitempty"`
+	// Metric is what the better version has more of: opened (the default) or clicked.
+	Metric string `json:"metric,omitempty"`
+	// WaitHours is from the test to choosing the winner, 1 to 72; 4 by default.
+	WaitHours int `json:"wait_hours,omitempty"`
 }
 
 // CreateBroadcastParams is the body of POST /v1/broadcasts. Content may use placeholders such as
@@ -1123,10 +1780,11 @@ type CreateBroadcastParams struct {
 	// SegmentID is required to send.
 	SegmentID string `json:"segment_id,omitempty"`
 	// TopicID sends only to contacts subscribed to the topic.
-	TopicID string          `json:"topic_id,omitempty"`
-	HTML    string          `json:"html,omitempty"`
-	Text    string          `json:"text,omitempty"`
-	Design  json.RawMessage `json:"design,omitempty"`
+	TopicID string                 `json:"topic_id,omitempty"`
+	HTML    string                 `json:"html,omitempty"`
+	Text    string                 `json:"text,omitempty"`
+	Design  json.RawMessage        `json:"design,omitempty"`
+	ABTest  *BroadcastABTestParams `json:"ab_test,omitempty"`
 	// Send sends the broadcast at once, or at ScheduledAt, instead of keeping a draft.
 	Send        bool       `json:"send,omitempty"`
 	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
@@ -1145,6 +1803,23 @@ type UpdateBroadcastParams struct {
 	HTML        *string         `json:"html,omitempty"`
 	Text        *string         `json:"text,omitempty"`
 	Design      json.RawMessage `json:"design,omitempty"`
+	// ABTest replaces the whole A/B test.
+	ABTest *BroadcastABTestParams `json:"ab_test,omitempty"`
+	// RemoveABTest removes the A/B test; ABTest is then ignored.
+	RemoveABTest bool `json:"-"`
+}
+
+// MarshalJSON sends ab_test as null for RemoveABTest.
+func (p UpdateBroadcastParams) MarshalJSON() ([]byte, error) {
+	type plain UpdateBroadcastParams
+	if !p.RemoveABTest {
+		return json.Marshal(plain(p))
+	}
+	p.ABTest = nil
+	return json.Marshal(struct {
+		plain
+		ABTest *BroadcastABTestParams `json:"ab_test"`
+	}{plain: plain(p)})
 }
 
 // SendBroadcastParams is the body of POST /v1/broadcasts/{id}/send.
@@ -1276,6 +1951,14 @@ type SkipRepeatsStepConfig struct {
 	Duration string `json:"duration,omitempty"`
 }
 
+// AutomationExitEvent ends the contact's runs early, as exited, when the contact receives the event:
+// once an order is paid, no more cart reminders.
+type AutomationExitEvent struct {
+	EventName string `json:"event_name"`
+	// FilterRule is a condition the event must match, read as WaitForEventStepConfig's.
+	FilterRule json.RawMessage `json:"filter_rule,omitempty"`
+}
+
 // Automation sends marketing email when its trigger fires for a contact.
 type Automation struct {
 	ID   string `json:"id"`
@@ -1284,10 +1967,12 @@ type Automation struct {
 	Status  string            `json:"status"`
 	Trigger AutomationTrigger `json:"trigger"`
 	// Steps have an empty Config in Automations.List.
-	Steps       []AutomationStep `json:"steps"`
-	ActivatedAt *time.Time       `json:"activated_at"`
-	CreatedAt   time.Time        `json:"created_at"`
-	UpdatedAt   time.Time        `json:"updated_at"`
+	Steps []AutomationStep `json:"steps"`
+	// ExitEvents are the events that end a contact's run early.
+	ExitEvents  []AutomationExitEvent `json:"exit_events"`
+	ActivatedAt *time.Time            `json:"activated_at"`
+	CreatedAt   time.Time             `json:"created_at"`
+	UpdatedAt   time.Time             `json:"updated_at"`
 	// Stats is set by Automations.Get.
 	Stats *AutomationStats `json:"stats,omitempty"`
 }
@@ -1301,6 +1986,7 @@ type AutomationStats struct {
 	Canceled      int `json:"canceled"`
 	Skipped       int `json:"skipped"`
 	QuotaExceeded int `json:"quota_exceeded"`
+	Exited        int `json:"exited"`
 	Emails        int `json:"emails"`
 }
 
@@ -1309,6 +1995,8 @@ type CreateAutomationParams struct {
 	Name    string             `json:"name,omitempty"`
 	Trigger *AutomationTrigger `json:"trigger,omitempty"`
 	Steps   []AutomationStep   `json:"steps,omitempty"`
+	// ExitEvents, at most 5, end a contact's run early.
+	ExitEvents []AutomationExitEvent `json:"exit_events,omitempty"`
 	// Status active activates the automation at once; empty keeps a draft.
 	Status string `json:"status,omitempty"`
 }
@@ -1318,6 +2006,8 @@ type UpdateAutomationParams struct {
 	Name    *string            `json:"name,omitempty"`
 	Trigger *AutomationTrigger `json:"trigger,omitempty"`
 	Steps   []AutomationStep   `json:"steps,omitempty"`
+	// ExitEvents replace the automation's; a pointer to an empty list removes them.
+	ExitEvents *[]AutomationExitEvent `json:"exit_events,omitempty"`
 }
 
 // ListAutomationsParams filters GET /v1/automations.
@@ -1334,11 +2024,13 @@ type AutomationRun struct {
 	AutomationID string `json:"automation_id"`
 	ContactID    string `json:"contact_id"`
 	Email        string `json:"email"`
-	// Status is running, completed, skipped, canceled, quota_exceeded or failed.
+	// Status is running, completed, skipped, canceled, quota_exceeded, failed or exited.
 	Status string `json:"status"`
-	// StatusReason is such as contact_deleted, skip_repeats, marketing_limit_reached,
+	// StatusReason is such as contact_deleted, skip_repeats, exit_event, marketing_limit_reached,
 	// card_required or internal_error.
 	StatusReason string `json:"status_reason,omitempty"`
+	// ExitEvent is the exit event that ended an exited run.
+	ExitEvent string `json:"exit_event,omitempty"`
 	// CurrentStep is the key of the step the run is at.
 	CurrentStep string `json:"current_step"`
 	// Payload is the triggering event's payload.
@@ -1469,17 +2161,23 @@ type AnalyticsParams struct {
 	Stream string
 	// Domain is the sender's domain, such as acme.com.
 	Domain string
+	// Tag is name:value, such as category:receipt, or a tag's name for all its values.
+	Tag string
+	// TemplateID keeps the emails sent with one template.
+	TemplateID string
 }
 
 // AnalyticsCounts counts emails: Sent by the day they were created, the others by the day it
 // happened, once per email.
 type AnalyticsCounts struct {
-	Sent       int `json:"sent"`
-	Delivered  int `json:"delivered"`
-	Opened     int `json:"opened"`
-	Clicked    int `json:"clicked"`
-	Bounced    int `json:"bounced"`
-	Complained int `json:"complained"`
+	Sent      int `json:"sent"`
+	Delivered int `json:"delivered"`
+	Opened    int `json:"opened"`
+	// MachineOpened is how many of Opened were only loaded by the email app itself.
+	MachineOpened int `json:"machine_opened"`
+	Clicked       int `json:"clicked"`
+	Bounced       int `json:"bounced"`
+	Complained    int `json:"complained"`
 }
 
 // AnalyticsDay is one day's counts.
@@ -1510,7 +2208,71 @@ type DomainAnalytics struct {
 	Rates DomainRates `json:"rates"`
 }
 
-// DomainRates are a sender domain's outcomes in percent of its emails.
+// ProviderAnalytics is the recipients (Cc and Bcc included) at one mailbox provider of the emails
+// created in the range. Emails that were not sent do not count.
+type ProviderAnalytics struct {
+	// Provider is gmail (Google Workspace included), outlook (Microsoft 365 included), yahoo,
+	// icloud or other.
+	Provider   string `json:"provider"`
+	Recipients int    `json:"recipients"`
+	Delivered  int    `json:"delivered"`
+	Bounced    int    `json:"bounced"`
+	Opened     int    `json:"opened"`
+	Complained int    `json:"complained"`
+	// Rates are in percent of Recipients.
+	Rates DomainRates `json:"rates"`
+}
+
+// TagAnalytics is the emails created in the range with one tag. An email counts under each of its
+// tags; the tags Postilon gives broadcasts and automations are left out.
+type TagAnalytics struct {
+	Name       string `json:"name"`
+	Value      string `json:"value"`
+	Emails     int    `json:"emails"`
+	Delivered  int    `json:"delivered"`
+	Bounced    int    `json:"bounced"`
+	Opened     int    `json:"opened"`
+	Clicked    int    `json:"clicked"`
+	Complained int    `json:"complained"`
+	// Rates are in percent of Emails.
+	Rates TagRates `json:"rates"`
+}
+
+// TemplateAnalytics is the emails created in the range that were sent with one template.
+type TemplateAnalytics struct {
+	TemplateID string `json:"template_id"`
+	// Name is empty when the template was deleted.
+	Name       string `json:"name"`
+	Emails     int    `json:"emails"`
+	Delivered  int    `json:"delivered"`
+	Bounced    int    `json:"bounced"`
+	Opened     int    `json:"opened"`
+	Clicked    int    `json:"clicked"`
+	Complained int    `json:"complained"`
+	// Rates are in percent of Emails.
+	Rates TagRates `json:"rates"`
+}
+
+// TagRates are the outcomes of a tag's or template's emails in percent.
+type TagRates struct {
+	Delivered  float64 `json:"delivered"`
+	Bounced    float64 `json:"bounced"`
+	Opened     float64 `json:"opened"`
+	Clicked    float64 `json:"clicked"`
+	Complained float64 `json:"complained"`
+}
+
+// LinkAnalytics is the clicks on one link in the range. A link is counted without its query and
+// fragment; links to unsubscribe are left out.
+type LinkAnalytics struct {
+	URL    string `json:"url"`
+	Clicks int    `json:"clicks"`
+	// Emails is how many emails it was clicked in.
+	Emails int `json:"emails"`
+}
+
+// DomainRates are the outcomes of a sender domain in percent of its emails, or of a mailbox
+// provider in percent of its recipients.
 type DomainRates struct {
 	Delivered  float64 `json:"delivered"`
 	Bounced    float64 `json:"bounced"`
@@ -1529,14 +2291,18 @@ type BounceCounts struct {
 
 // AnalyticsReport is the answer to Analytics.Get.
 type AnalyticsReport struct {
-	From    string            `json:"from"`
-	To      string            `json:"to"`
-	TZ      string            `json:"tz"`
-	Series  []AnalyticsDay    `json:"series"`
-	Totals  AnalyticsCounts   `json:"totals"`
-	Rates   AnalyticsRates    `json:"rates"`
-	Domains []DomainAnalytics `json:"domains"`
-	Bounces BounceCounts      `json:"bounces"`
+	From      string              `json:"from"`
+	To        string              `json:"to"`
+	TZ        string              `json:"tz"`
+	Series    []AnalyticsDay      `json:"series"`
+	Totals    AnalyticsCounts     `json:"totals"`
+	Rates     AnalyticsRates      `json:"rates"`
+	Domains   []DomainAnalytics   `json:"domains"`
+	Providers []ProviderAnalytics `json:"providers"`
+	Tags      []TagAnalytics      `json:"tags"`
+	Templates []TemplateAnalytics `json:"templates"`
+	Links     []LinkAnalytics     `json:"links"`
+	Bounces   BounceCounts        `json:"bounces"`
 }
 
 // Workspace
@@ -1562,8 +2328,10 @@ type APIKey struct {
 	Name        string `json:"name"`
 	// KeyPrefix is the key's first characters, to tell it apart.
 	KeyPrefix string `json:"key_prefix"`
-	// Scope is full_access or sending_access.
+	// Scope is full_access, sending_access or custom.
 	Scope string `json:"scope"`
+	// Permissions are what a key with the scope custom may do, as in CreateAPIKeyParams.
+	Permissions map[string]string `json:"permissions,omitempty"`
 	// Environment is live or test.
 	Environment string `json:"environment"`
 	// DomainID, when set, is the only domain the key sends from.
@@ -1572,8 +2340,10 @@ type APIKey struct {
 	Stream     string     `json:"stream,omitempty"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
-	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
-	// Status is active, revoked or expired.
+	// PausedAt is set while the key is refused until it is resumed.
+	PausedAt  *time.Time `json:"paused_at,omitempty"`
+	RevokedAt *time.Time `json:"revoked_at,omitempty"`
+	// Status is active, paused, revoked or expired.
 	Status    string    `json:"status"`
 	CreatedAt time.Time `json:"created_at"`
 }
@@ -1581,8 +2351,13 @@ type APIKey struct {
 // CreateAPIKeyParams is the body of POST /v1/api-keys. Name is required.
 type CreateAPIKeyParams struct {
 	Name string `json:"name"`
-	// Scope is full_access (the default) or sending_access, which can only call /v1/emails.
+	// Scope is full_access (the default), sending_access, which can only call /v1/emails, or custom,
+	// which can only do what Permissions allow.
 	Scope string `json:"scope,omitempty"`
+	// Permissions, for the scope custom, give "read" or "write" (which includes read) for emails,
+	// templates, domains, audience, broadcasts, automations, inboxes, webhooks, suppressions, streams,
+	// analytics and logs. A part that is left out is closed to the key.
+	Permissions map[string]string `json:"permissions,omitempty"`
 	// Environment is live (the default) or test.
 	Environment string `json:"environment,omitempty"`
 	// ExpiresInDays is the days until the key expires, at most 3650; 0 never.

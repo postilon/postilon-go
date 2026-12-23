@@ -28,7 +28,7 @@ import (
 
 const (
 	// Version is the version of this package.
-	Version = "1.10.1"
+	Version = "1.11.0"
 	// DefaultBaseURL is the address of the Postilon API.
 	DefaultBaseURL = "https://api.postilon.com"
 
@@ -37,20 +37,22 @@ const (
 
 // Client is a Postilon API client. It is safe for concurrent use.
 type Client struct {
-	Emails       *Emails
-	Domains      *Domains
-	Templates    *Templates
-	Files        *Files
-	Suppressions *Suppressions
-	Streams      *Streams
-	Webhooks     *Webhooks
-	Inbound      *Inbound
-	Inboxes      *Inboxes
+	Emails          *Emails
+	Domains         *Domains
+	Templates       *Templates
+	Files           *Files
+	Suppressions    *Suppressions
+	Streams         *Streams
+	Webhooks        *Webhooks
+	Inbound         *Inbound
+	ForwardingRules *ForwardingRules
+	Inboxes         *Inboxes
 
 	Contacts          *Contacts
 	ContactProperties *ContactProperties
 	Segments          *Segments
 	Topics            *Topics
+	Forms             *Forms
 	Broadcasts        *Broadcasts
 	Automations       *Automations
 	Events            *Events
@@ -100,11 +102,13 @@ func NewClient(apiKey string, opts ...Option) *Client {
 	c.Streams = &Streams{c}
 	c.Webhooks = &Webhooks{c}
 	c.Inbound = &Inbound{c}
+	c.ForwardingRules = &ForwardingRules{c}
 	c.Inboxes = &Inboxes{c}
 	c.Contacts = &Contacts{c}
 	c.ContactProperties = &ContactProperties{c}
 	c.Segments = &Segments{c}
 	c.Topics = &Topics{c}
+	c.Forms = &Forms{c}
 	c.Broadcasts = &Broadcasts{c}
 	c.Automations = &Automations{c}
 	c.Events = &Events{c}
@@ -119,6 +123,10 @@ func NewClient(apiKey string, opts ...Option) *Client {
 // request sends one API request. A non-nil body is sent as JSON. A successful response is
 // decoded into out when out is not nil, and its body is returned as well.
 func (c *Client) request(ctx context.Context, method, path string, query url.Values, body any, idempotencyKey string, out any) ([]byte, error) {
+	return c.requestWithHeaders(ctx, method, path, query, body, map[string]string{"Idempotency-Key": idempotencyKey}, out)
+}
+
+func (c *Client) requestWithHeaders(ctx context.Context, method, path string, query url.Values, body any, headers map[string]string, out any) ([]byte, error) {
 	var reader io.Reader
 	contentType := ""
 	if body != nil {
@@ -128,12 +136,12 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 		}
 		reader, contentType = bytes.NewReader(data), "application/json"
 	}
-	return c.send(ctx, method, path, query, reader, contentType, idempotencyKey, out)
+	return c.send(ctx, method, path, query, reader, contentType, headers, out)
 }
 
-// send sends one API request with a body of contentType (none when reader is nil), and decodes
-// a successful response into out as request does.
-func (c *Client) send(ctx context.Context, method, path string, query url.Values, reader io.Reader, contentType, idempotencyKey string, out any) ([]byte, error) {
+// send sends one API request with a body of contentType (none when reader is nil) and the headers
+// that are not empty, and decodes a successful response into out as request does.
+func (c *Client) send(ctx context.Context, method, path string, query url.Values, reader io.Reader, contentType string, headers map[string]string, out any) ([]byte, error) {
 	if c.apiKey == "" {
 		return nil, ErrMissingAPIKey
 	}
@@ -151,8 +159,10 @@ func (c *Client) send(ctx context.Context, method, path string, query url.Values
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
-	if idempotencyKey != "" {
-		req.Header.Set("Idempotency-Key", idempotencyKey)
+	for name, value := range headers {
+		if value != "" {
+			req.Header.Set(name, value)
+		}
 	}
 
 	res, err := c.httpClient.Do(req)
@@ -217,16 +227,29 @@ func (r *Emails) Send(ctx context.Context, params *SendEmailParams) (*SendEmailR
 	return out, nil
 }
 
-// SendBatch sends up to 100 emails, all or nothing (POST /v1/emails/batch).
-func (r *Emails) SendBatch(ctx context.Context, params *SendBatchParams) (*SendBatchResponse, error) {
-	return do[SendBatchResponse](ctx, r.c, http.MethodPost, "/v1/emails/batch", nil, params)
+// SendBatch sends up to 100 emails (POST /v1/emails/batch). One email that cannot be sent refuses the
+// whole batch, unless options ask for BatchValidationPermissive.
+func (r *Emails) SendBatch(ctx context.Context, params *SendBatchParams, options ...SendBatchOptions) (*SendBatchResponse, error) {
+	return r.sendBatch(ctx, params, options)
+}
+
+func (r *Emails) sendBatch(ctx context.Context, body any, options []SendBatchOptions) (*SendBatchResponse, error) {
+	headers := map[string]string{}
+	for _, o := range options {
+		headers["Idempotency-Key"], headers["X-Batch-Validation"] = o.IdempotencyKey, string(o.Validation)
+	}
+	out := new(SendBatchResponse)
+	if _, err := r.c.requestWithHeaders(ctx, http.MethodPost, "/v1/emails/batch", nil, body, headers, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // SendBatchEmails sends up to 100 whole emails, each with its own sender, recipients, content and
-// send time, all or nothing (POST /v1/emails/batch with a list, as Resend's batch send). The emails
-// cannot have Attachments, and their IdempotencyKey is not used.
-func (r *Emails) SendBatchEmails(ctx context.Context, emails []SendEmailParams) (*SendBatchResponse, error) {
-	return do[SendBatchResponse](ctx, r.c, http.MethodPost, "/v1/emails/batch", nil, emails)
+// send time (POST /v1/emails/batch with a list, as Resend's batch send). The emails cannot have
+// Attachments, and their IdempotencyKey is not used: give one for the batch in options, as for SendBatch.
+func (r *Emails) SendBatchEmails(ctx context.Context, emails []SendEmailParams, options ...SendBatchOptions) (*SendBatchResponse, error) {
+	return r.sendBatch(ctx, emails, options)
 }
 
 // Get returns an email with its events.
@@ -236,29 +259,39 @@ func (r *Emails) Get(ctx context.Context, emailID string) (*Email, error) {
 
 // List returns emails, newest first. params may be nil.
 func (r *Emails) List(ctx context.Context, params *ListEmailsParams) (*List[Email], error) {
-	var q url.Values
-	if params != nil {
-		q = pageQuery(url.Values{}, params.Limit, params.Offset)
-		if params.Status != "" {
-			q.Set("status", params.Status)
-		}
-		if params.Q != "" {
-			q.Set("q", params.Q)
-		}
-		if params.Source != "" {
-			q.Set("source", params.Source)
-		}
-		if params.Days != 0 {
-			q.Set("days", strconv.Itoa(params.Days))
-		}
-		if params.Stream != "" {
-			q.Set("stream", params.Stream)
-		}
-		if params.APIKeyID != "" {
-			q.Set("api_key_id", params.APIKeyID)
-		}
+	return do[List[Email]](ctx, r.c, http.MethodGet, "/v1/emails", emailQuery(params), nil)
+}
+
+func emailQuery(params *ListEmailsParams) url.Values {
+	if params == nil {
+		return nil
 	}
-	return do[List[Email]](ctx, r.c, http.MethodGet, "/v1/emails", q, nil)
+	q := pageQuery(url.Values{}, params.Limit, params.Offset)
+	if params.Status != "" {
+		q.Set("status", params.Status)
+	}
+	if params.Q != "" {
+		q.Set("q", params.Q)
+	}
+	if params.Source != "" {
+		q.Set("source", params.Source)
+	}
+	if params.Days != 0 {
+		q.Set("days", strconv.Itoa(params.Days))
+	}
+	if params.Stream != "" {
+		q.Set("stream", params.Stream)
+	}
+	if params.APIKeyID != "" {
+		q.Set("api_key_id", params.APIKeyID)
+	}
+	if params.Tag != "" {
+		q.Set("tag", params.Tag)
+	}
+	if params.TemplateID != "" {
+		q.Set("template_id", params.TemplateID)
+	}
+	return q
 }
 
 // Update reschedules a scheduled email to params.ScheduledAt, which must be in the future (400
@@ -274,10 +307,21 @@ func (r *Emails) Cancel(ctx context.Context, emailID string) (*Email, error) {
 	return do[Email](ctx, r.c, http.MethodPost, "/v1/emails/"+pathID(emailID)+"/cancel", nil, nil)
 }
 
-// ExportCSV downloads every email of the workspace as CSV, newest first
-// (GET /v1/emails/export.csv), for encoding/csv.
-func (r *Emails) ExportCSV(ctx context.Context) ([]byte, error) {
-	return r.c.request(ctx, http.MethodGet, "/v1/emails/export.csv", nil, nil, "", nil)
+// Check looks for problems in an email without sending it, and opens its links. At most 20 a minute.
+func (r *Emails) Check(ctx context.Context, params *CheckEmailParams) (*EmailCheck, error) {
+	return do[EmailCheck](ctx, r.c, http.MethodPost, "/v1/emails/check", nil, params)
+}
+
+// ExportCSV downloads the workspace's emails as CSV, newest first (GET /v1/emails/export.csv), for
+// encoding/csv: all of them, or those that match filters, whose Limit and Offset do not count.
+func (r *Emails) ExportCSV(ctx context.Context, filters ...*ListEmailsParams) ([]byte, error) {
+	var q url.Values
+	if len(filters) > 0 && filters[0] != nil {
+		f := *filters[0]
+		f.Limit, f.Offset = 0, 0
+		q = emailQuery(&f)
+	}
+	return r.c.request(ctx, http.MethodGet, "/v1/emails/export.csv", q, nil, "", nil)
 }
 
 // Domains manages sending domains.
@@ -301,6 +345,18 @@ func (r *Domains) Get(ctx context.Context, domainID string) (*Domain, error) {
 // Verify checks the domain's DNS records now.
 func (r *Domains) Verify(ctx context.Context, domainID string) (*DomainVerification, error) {
 	return do[DomainVerification](ctx, r.c, http.MethodPost, "/v1/domains/"+pathID(domainID)+"/verify", nil, nil)
+}
+
+// ConnectLink returns a link at which the owner of the domain approves adding its missing DNS
+// records, when its DNS is at Cloudflare; Supported is false otherwise.
+func (r *Domains) ConnectLink(ctx context.Context, domainID string) (*DomainConnectLink, error) {
+	return do[DomainConnectLink](ctx, r.c, http.MethodGet, "/v1/domains/"+pathID(domainID)+"/connect-link", nil, nil)
+}
+
+// ZoneFile returns the records DNS does not have yet as a zone file (BIND's format), to import at a
+// DNS provider.
+func (r *Domains) ZoneFile(ctx context.Context, domainID string) ([]byte, error) {
+	return r.c.request(ctx, http.MethodGet, "/v1/domains/"+pathID(domainID)+"/zone-file", nil, nil, "", nil)
 }
 
 // Update turns open or click tracking on or off, or inbound email.
@@ -368,6 +424,23 @@ func (r *Templates) Publish(ctx context.Context, templateID string) (*Template, 
 // Duplicate copies a template's draft into a new draft template named "<name> (copy)".
 func (r *Templates) Duplicate(ctx context.Context, templateID string) (*Template, error) {
 	return do[Template](ctx, r.c, http.MethodPost, "/v1/templates/"+pathID(templateID)+"/duplicate", nil, nil)
+}
+
+// ListVersions returns the versions a template was published in, newest first, without their
+// content; the newest 50 are kept. params may be nil.
+func (r *Templates) ListVersions(ctx context.Context, templateID string, params *ListParams) (*List[TemplateVersion], error) {
+	return do[List[TemplateVersion]](ctx, r.c, http.MethodGet, "/v1/templates/"+pathID(templateID)+"/versions", listQuery(params), nil)
+}
+
+// GetVersion returns one published version of a template with its content.
+func (r *Templates) GetVersion(ctx context.Context, templateID string, version int) (*TemplateVersion, error) {
+	return do[TemplateVersion](ctx, r.c, http.MethodGet, "/v1/templates/"+pathID(templateID)+"/versions/"+strconv.Itoa(version), nil, nil)
+}
+
+// RestoreVersion copies a version into the template's draft, replacing it; emails use it once the
+// draft is published.
+func (r *Templates) RestoreVersion(ctx context.Context, templateID string, version int) (*Template, error) {
+	return do[Template](ctx, r.c, http.MethodPost, "/v1/templates/"+pathID(templateID)+"/versions/"+strconv.Itoa(version)+"/restore", nil, nil)
 }
 
 // Delete deletes a template.
@@ -542,6 +615,46 @@ func (r *Inbound) Raw(ctx context.Context, inboundID string) ([]byte, error) {
 	return r.c.request(ctx, http.MethodGet, "/v1/inbound/"+pathID(inboundID)+"/raw", nil, nil, "", nil)
 }
 
+// Forward sends the email on to other addresses, with its attachments; answers go to its sender.
+// It needs a live key. Set params.IdempotencyKey so a retry never sends twice.
+func (r *Inbound) Forward(ctx context.Context, inboundID string, params *ForwardInboundParams) (*SendEmailResponse, error) {
+	out := new(SendEmailResponse)
+	if _, err := r.c.request(ctx, http.MethodPost, "/v1/inbound/"+pathID(inboundID)+"/forward", nil, params, params.IdempotencyKey, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ForwardingRules manages the rules that forward received email
+// (https://postilon.com/docs/inbound#forwarding). Changing them needs a live key.
+type ForwardingRules struct{ c *Client }
+
+// Create creates a rule for an address on an inbound domain, or for all of the domain's.
+func (r *ForwardingRules) Create(ctx context.Context, params *CreateForwardingRuleParams) (*ForwardingRule, error) {
+	return do[ForwardingRule](ctx, r.c, http.MethodPost, "/v1/forwarding-rules", nil, params)
+}
+
+// List returns every rule.
+func (r *ForwardingRules) List(ctx context.Context) (*List[ForwardingRule], error) {
+	return do[List[ForwardingRule]](ctx, r.c, http.MethodGet, "/v1/forwarding-rules", nil, nil)
+}
+
+// Get returns a rule.
+func (r *ForwardingRules) Get(ctx context.Context, ruleID string) (*ForwardingRule, error) {
+	return do[ForwardingRule](ctx, r.c, http.MethodGet, "/v1/forwarding-rules/"+pathID(ruleID), nil, nil)
+}
+
+// Update changes a rule's conditions or where it forwards to, or turns it on or off.
+func (r *ForwardingRules) Update(ctx context.Context, ruleID string, params *UpdateForwardingRuleParams) (*ForwardingRule, error) {
+	return do[ForwardingRule](ctx, r.c, http.MethodPatch, "/v1/forwarding-rules/"+pathID(ruleID), nil, params)
+}
+
+// Delete deletes a rule.
+func (r *ForwardingRules) Delete(ctx context.Context, ruleID string) error {
+	_, err := r.c.request(ctx, http.MethodDelete, "/v1/forwarding-rules/"+pathID(ruleID), nil, nil, "", nil)
+	return err
+}
+
 // Inboxes keeps the mail to an address in threads to read, label and answer
 // (https://postilon.com/docs/inboxes). inboxID is the inbox's ID (ibx_…) or its address.
 type Inboxes struct{ c *Client }
@@ -603,6 +716,9 @@ func threadQuery(p *ListThreadsParams) url.Values {
 	if p.Read != nil {
 		q.Set("read", strconv.FormatBool(*p.Read))
 	}
+	if p.Assignee != "" {
+		q.Set("assignee", p.Assignee)
+	}
 	if p.Q != "" {
 		q.Set("q", p.Q)
 	}
@@ -628,7 +744,7 @@ func (r *Inboxes) GetThread(ctx context.Context, inboxID, threadID string) (*Inb
 	return do[InboxThread](ctx, r.c, http.MethodGet, threadPath(inboxID, threadID), nil, nil)
 }
 
-// UpdateThread marks a thread read or unread, or moves it to another folder.
+// UpdateThread marks a thread read or unread, moves it to another folder, or assigns it to a member.
 func (r *Inboxes) UpdateThread(ctx context.Context, inboxID, threadID string, params *UpdateThreadParams) (*InboxThread, error) {
 	return do[InboxThread](ctx, r.c, http.MethodPatch, threadPath(inboxID, threadID), nil, params)
 }
@@ -658,6 +774,57 @@ func (r *Inboxes) Reply(ctx context.Context, inboxID, threadID, emailID string, 
 		return nil, err
 	}
 	return out, nil
+}
+
+// Forward sends a message of a thread on to others, under a note, with its attachments. The email
+// joins the thread. It needs a live key. Set params.IdempotencyKey so a retry never sends twice.
+func (r *Inboxes) Forward(ctx context.Context, inboxID, threadID, emailID string, params *ForwardParams) (*InboxEmailResponse, error) {
+	out := new(InboxEmailResponse)
+	path := threadPath(inboxID, threadID) + "/emails/" + pathID(emailID) + "/forward"
+	if _, err := r.c.request(ctx, http.MethodPost, path, nil, params, params.IdempotencyKey, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// CreateDraft saves an email or a reply to send later. A message has one draft at a time: asking for
+// a second returns the first, unchanged.
+func (r *Inboxes) CreateDraft(ctx context.Context, inboxID string, params *CreateDraftParams) (*InboxDraft, error) {
+	return do[InboxDraft](ctx, r.c, http.MethodPost, inboxPath(inboxID)+"/drafts", nil, params)
+}
+
+// ListDrafts returns the inbox's drafts, last changed first. params may be nil.
+func (r *Inboxes) ListDrafts(ctx context.Context, inboxID string, params *ListDraftsParams) (*List[InboxDraft], error) {
+	q := url.Values{}
+	if params != nil {
+		pageQuery(q, params.Limit, params.Offset)
+		if params.ThreadID != "" {
+			q.Set("thread_id", params.ThreadID)
+		}
+	}
+	return do[List[InboxDraft]](ctx, r.c, http.MethodGet, inboxPath(inboxID)+"/drafts", q, nil)
+}
+
+// GetDraft returns a draft.
+func (r *Inboxes) GetDraft(ctx context.Context, inboxID, draftID string) (*InboxDraft, error) {
+	return do[InboxDraft](ctx, r.c, http.MethodGet, inboxPath(inboxID)+"/drafts/"+pathID(draftID), nil, nil)
+}
+
+// UpdateDraft changes a draft.
+func (r *Inboxes) UpdateDraft(ctx context.Context, inboxID, draftID string, params *UpdateDraftParams) (*InboxDraft, error) {
+	return do[InboxDraft](ctx, r.c, http.MethodPatch, inboxPath(inboxID)+"/drafts/"+pathID(draftID), nil, params)
+}
+
+// DeleteDraft discards a draft.
+func (r *Inboxes) DeleteDraft(ctx context.Context, inboxID, draftID string) error {
+	_, err := r.c.request(ctx, http.MethodDelete, inboxPath(inboxID)+"/drafts/"+pathID(draftID), nil, nil, "", nil)
+	return err
+}
+
+// SendDraft sends a draft, which is then gone. It needs a live key. A draft is sent once: sending it
+// again returns the same email.
+func (r *Inboxes) SendDraft(ctx context.Context, inboxID, draftID string) (*InboxEmailResponse, error) {
+	return do[InboxEmailResponse](ctx, r.c, http.MethodPost, inboxPath(inboxID)+"/drafts/"+pathID(draftID)+"/send", nil, nil)
 }
 
 // AddThreadLabels adds labels (lbl_…) to a thread and returns its labels.
@@ -727,6 +894,12 @@ func (r *Contacts) List(ctx context.Context, params *ListContactsParams) (*List[
 	return do[List[Contact]](ctx, r.c, http.MethodGet, "/v1/contacts", q, nil)
 }
 
+// ExportCSV downloads every contact as CSV, oldest first, with one column per property
+// (GET /v1/contacts/export.csv), for encoding/csv.
+func (r *Contacts) ExportCSV(ctx context.Context) ([]byte, error) {
+	return r.c.request(ctx, http.MethodGet, "/v1/contacts/export.csv", nil, nil, "", nil)
+}
+
 // Get returns a contact by ID or email address.
 func (r *Contacts) Get(ctx context.Context, contact string) (*Contact, error) {
 	return do[Contact](ctx, r.c, http.MethodGet, contactPath(contact), nil, nil)
@@ -769,6 +942,12 @@ func (r *Contacts) ListTopics(ctx context.Context, contact string) (*List[Contac
 func (r *Contacts) UpdateTopics(ctx context.Context, contact string, topics []TopicSubscription) (*List[ContactTopic], error) {
 	body := map[string][]TopicSubscription{"topics": topics}
 	return do[List[ContactTopic]](ctx, r.c, http.MethodPatch, contactPath(contact)+"/topics", nil, body)
+}
+
+// ListConsents returns the changes of the contact's subscriptions, newest first: when and how it
+// opted in or out.
+func (r *Contacts) ListConsents(ctx context.Context, contact string, params *ListParams) (*List[ContactConsent], error) {
+	return do[List[ContactConsent]](ctx, r.c, http.MethodGet, contactPath(contact)+"/consents", listQuery(params), nil)
 }
 
 // Import imports contacts from a CSV file with a header row, all or nothing.
@@ -818,7 +997,7 @@ func (r *Contacts) Import(ctx context.Context, params *ImportContactsParams) (*C
 		return nil, err
 	}
 	out := new(ContactImport)
-	if _, err := r.c.send(ctx, http.MethodPost, "/v1/contacts/imports", nil, &buf, form.FormDataContentType(), "", out); err != nil {
+	if _, err := r.c.send(ctx, http.MethodPost, "/v1/contacts/imports", nil, &buf, form.FormDataContentType(), nil, out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -881,7 +1060,18 @@ func (r *Segments) Get(ctx context.Context, segmentID string) (*Segment, error) 
 	return do[Segment](ctx, r.c, http.MethodGet, "/v1/segments/"+pathID(segmentID), nil, nil)
 }
 
-// Update renames a segment.
+// Preview returns how many contacts meet conditions now, without creating a segment.
+func (r *Segments) Preview(ctx context.Context, conditions *SegmentConditions) (int, error) {
+	res, err := do[struct {
+		ContactCount int `json:"contact_count"`
+	}](ctx, r.c, http.MethodPost, "/v1/segments/preview", nil, map[string]any{"conditions": conditions})
+	if err != nil {
+		return 0, err
+	}
+	return res.ContactCount, nil
+}
+
+// Update renames a segment, or replaces a dynamic segment's conditions.
 func (r *Segments) Update(ctx context.Context, segmentID string, params *SegmentParams) (*Segment, error) {
 	return do[Segment](ctx, r.c, http.MethodPatch, "/v1/segments/"+pathID(segmentID), nil, params)
 }
@@ -924,6 +1114,47 @@ func (r *Topics) Update(ctx context.Context, topicID string, params *UpdateTopic
 func (r *Topics) Delete(ctx context.Context, topicID string) error {
 	_, err := r.c.request(ctx, http.MethodDelete, "/v1/topics/"+pathID(topicID), nil, nil, "", nil)
 	return err
+}
+
+// Forms manages signup forms that add people to the Audience (https://postilon.com/docs/forms).
+type Forms struct{ c *Client }
+
+// Create creates a form. Double opt-in is on unless params turns it off.
+func (r *Forms) Create(ctx context.Context, params *FormParams) (*Form, error) {
+	return do[Form](ctx, r.c, http.MethodPost, "/v1/forms", nil, params)
+}
+
+// List returns every form.
+func (r *Forms) List(ctx context.Context) (*List[Form], error) {
+	return do[List[Form]](ctx, r.c, http.MethodGet, "/v1/forms", nil, nil)
+}
+
+// Get returns a form.
+func (r *Forms) Get(ctx context.Context, formID string) (*Form, error) {
+	return do[Form](ctx, r.c, http.MethodGet, "/v1/forms/"+pathID(formID), nil, nil)
+}
+
+// Update changes the fields of params that are set.
+func (r *Forms) Update(ctx context.Context, formID string, params *FormParams) (*Form, error) {
+	return do[Form](ctx, r.c, http.MethodPatch, "/v1/forms/"+pathID(formID), nil, params)
+}
+
+// Delete deletes a form and its signups; the contacts stay.
+func (r *Forms) Delete(ctx context.Context, formID string) error {
+	_, err := r.c.request(ctx, http.MethodDelete, "/v1/forms/"+pathID(formID), nil, nil, "", nil)
+	return err
+}
+
+// ListSubmissions returns who signed up, newest first: one entry per email address. params may be nil.
+func (r *Forms) ListSubmissions(ctx context.Context, formID string, params *ListFormSubmissionsParams) (*List[FormSubmission], error) {
+	q := url.Values{}
+	if params != nil {
+		q = listQuery(&ListParams{Limit: params.Limit, Offset: params.Offset})
+		if params.Status != "" {
+			q.Set("status", params.Status)
+		}
+	}
+	return do[List[FormSubmission]](ctx, r.c, http.MethodGet, "/v1/forms/"+pathID(formID)+"/submissions", q, nil)
 }
 
 // Broadcasts sends marketing email to a segment (https://postilon.com/docs/broadcasts).
@@ -1149,7 +1380,8 @@ func (r *Analytics) Get(ctx context.Context, params *AnalyticsParams) (*Analytic
 			q.Set("days", strconv.Itoa(params.Days))
 		}
 		for name, v := range map[string]string{"from": params.From, "to": params.To, "tz": params.TZ,
-			"status": params.Status, "source": params.Source, "stream": params.Stream, "domain": params.Domain} {
+			"status": params.Status, "source": params.Source, "stream": params.Stream, "domain": params.Domain,
+			"tag": params.Tag, "template_id": params.TemplateID} {
 			if v != "" {
 				q.Set(name, v)
 			}
@@ -1171,7 +1403,17 @@ func (r *APIKeys) List(ctx context.Context, params *ListParams) (*List[APIKey], 
 	return do[List[APIKey]](ctx, r.c, http.MethodGet, "/v1/api-keys", listQuery(params), nil)
 }
 
-// Revoke stops an API key at once; it stays listed as revoked.
+// Pause stops an API key until it is resumed.
+func (r *APIKeys) Pause(ctx context.Context, apiKeyID string) (*APIKey, error) {
+	return do[APIKey](ctx, r.c, http.MethodPost, "/v1/api-keys/"+pathID(apiKeyID)+"/pause", nil, nil)
+}
+
+// Resume lets a paused API key work again. A restricted key cannot resume one that may do more.
+func (r *APIKeys) Resume(ctx context.Context, apiKeyID string) (*APIKey, error) {
+	return do[APIKey](ctx, r.c, http.MethodPost, "/v1/api-keys/"+pathID(apiKeyID)+"/resume", nil, nil)
+}
+
+// Revoke stops an API key at once, for good; it stays listed as revoked.
 func (r *APIKeys) Revoke(ctx context.Context, apiKeyID string) (*APIKey, error) {
 	return do[APIKey](ctx, r.c, http.MethodPost, "/v1/api-keys/"+pathID(apiKeyID)+"/revoke", nil, nil)
 }
