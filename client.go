@@ -28,7 +28,7 @@ import (
 
 const (
 	// Version is the version of this package.
-	Version = "1.12.0"
+	Version = "1.13.0"
 	// DefaultBaseURL is the address of the Postilon API.
 	DefaultBaseURL = "https://api.postilon.com"
 
@@ -279,6 +279,11 @@ func emailQuery(params *ListEmailsParams) url.Values {
 	if params.Days != 0 {
 		q.Set("days", strconv.Itoa(params.Days))
 	}
+	for name, v := range map[string]string{"from": params.From, "to": params.To, "tz": params.TZ} {
+		if v != "" {
+			q.Set(name, v)
+		}
+	}
 	if params.Stream != "" {
 		q.Set("stream", params.Stream)
 	}
@@ -316,6 +321,12 @@ func (r *Emails) Check(ctx context.Context, params *CheckEmailParams) (*EmailChe
 // credits per address, for workspaces with a paid plan; at most 10 a second.
 func (r *Emails) Validate(ctx context.Context, email string) (*EmailValidation, error) {
 	return do[EmailValidation](ctx, r.c, http.MethodPost, "/v1/emails/validate", nil, map[string]string{"email": email})
+}
+
+// ValidateBatch is Validate for 1 to 100 addresses at once, about 10 a second. Credits for all are
+// needed at the start; an address listed twice costs once, and one without an answer nothing.
+func (r *Emails) ValidateBatch(ctx context.Context, emails []string) (*EmailValidationList, error) {
+	return do[EmailValidationList](ctx, r.c, http.MethodPost, "/v1/emails/validate/batch", nil, map[string][]string{"emails": emails})
 }
 
 // ExportCSV downloads the workspace's emails as CSV, newest first (GET /v1/emails/export.csv), for
@@ -363,6 +374,16 @@ func (r *Domains) ConnectLink(ctx context.Context, domainID string) (*DomainConn
 // DNS provider.
 func (r *Domains) ZoneFile(ctx context.Context, domainID string) ([]byte, error) {
 	return r.c.request(ctx, http.MethodGet, "/v1/domains/"+pathID(domainID)+"/zone-file", nil, nil, "", nil)
+}
+
+// DMARCReport returns what mail providers reported about the mail sent in the domain's name, by
+// sender, and its DMARC record. params may be nil.
+func (r *Domains) DMARCReport(ctx context.Context, domainID string, params *DMARCReportParams) (*DMARCReport, error) {
+	var q url.Values
+	if params != nil && params.Days != 0 {
+		q = url.Values{"days": {strconv.Itoa(params.Days)}}
+	}
+	return do[DMARCReport](ctx, r.c, http.MethodGet, "/v1/domains/"+pathID(domainID)+"/dmarc", q, nil)
 }
 
 // Update turns open or click tracking on or off, or inbound email.

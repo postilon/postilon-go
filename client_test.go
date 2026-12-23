@@ -158,7 +158,7 @@ const (
 	draftJSON           = `{"object":"inbox_draft","id":"drf_1","inbox_id":"ibx_1","type":"reply","thread_id":"thr_1","reply_to_email_id":"inb_1","reply_all":true,"to":["jane@example.com"],"cc":[],"bcc":[],"subject":"Re: Refund","html":"","text":"On it.","created_at":"2026-12-01T09:00:00Z","updated_at":"2026-12-01T09:05:00Z"}`
 	inboxMessageJSON    = `{"id":"inb_1","thread_id":"thr_1","direction":"inbound","from":"Jane <jane@example.com>","to":["support@reply.acme.com"],"cc":["team@reply.acme.com"],"bcc":[],"reply_to":["jane@example.com"],"subject":"Refund","message_id":"<a@example.com>","html":"<p>Hi</p>","text":"Hi","attachments":[{"index":0,"filename":"r.pdf","content_type":"application/pdf","size":1234}],"read":true,"forwarded_email_id":"inb_0","status":"delivered","content_purged_at":"2026-12-31T09:00:00Z","received_at":"2026-12-01T09:00:00Z"}`
 	inboxEmailJSON      = `{"id":"msg_2","status":"queued","from":"\"Acme Support\" <support@reply.acme.com>","to":["jane@example.com"],"environment":"live","credits_used":1,"scheduled_at":null,"created_at":"2026-12-01T10:00:00Z","thread_id":"thr_1"}`
-	contactJSON         = `{"id":"con_1","email":"jane@example.com","first_name":"Jane","last_name":"Doe","unsubscribed":false,"properties":{"plan":"pro","seats":5},"created_at":"2026-11-01T09:00:00Z","updated_at":"2026-11-02T09:00:00Z"}`
+	contactJSON         = `{"id":"con_1","email":"jane@example.com","first_name":"Jane","last_name":"Doe","unsubscribed":false,"properties":{"plan":"pro","seats":5},"created_at":"2026-11-01T09:00:00Z","updated_at":"2026-11-02T09:00:00Z","last_opened_at":"2026-11-03T09:00:00Z","last_clicked_at":null}`
 	segmentJSON         = `{"id":"seg_1","name":"Customers","contact_count":42,"created_at":"2026-11-01T09:00:00Z","conditions":{"type":"rule","field":"contact.properties.plan","operator":"eq","value":"pro"}}`
 	topicJSON           = `{"id":"top_1","name":"Product news","description":"Monthly","default_subscription":"opt_in","visibility":"public","created_at":"2026-11-01T09:00:00Z"}`
 	forwardingRuleJSON  = `{"id":"fwd_1","workspace_id":"ws_1","domain_id":"dom_1","recipient":"support@reply.acme.com","from_contains":"@stripe.com","subject_contains":"","forward_to":["team@acme.com"],"enabled":true,"receiving":true,"created_at":"2026-12-22T09:00:00Z","updated_at":"2026-12-22T09:00:00Z"}`
@@ -237,7 +237,7 @@ func TestSendEmail(t *testing.T) {
 		"Content-Type":    "application/json",
 		"Accept":          "application/json",
 		"Idempotency-Key": "receipt-order-123",
-		"User-Agent":      "postilon-go/1.12.0",
+		"User-Agent":      "postilon-go/1.13.0",
 	} {
 		if got := c.Header.Get(name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
@@ -439,6 +439,17 @@ func TestRoutes(t *testing.T) {
 			return c.Emails.Validate(ctx, "bob@acme.com")
 		}, "POST", "/v1/emails/validate", `{"email":"bob@acme.com"}`,
 			`{"email":"bob@acme.com","result":"risky","reason":"disposable","checks":{"syntax":"high","dns":"high","mailbox":"high","disposable":"high","role":"low","random":"low"},"credits_used":40}`},
+		{"Emails.ValidateBatch", func(c *Client) (any, error) {
+			return c.Emails.ValidateBatch(ctx, []string{"bob@acme.com"})
+		}, "POST", "/v1/emails/validate/batch", `{"emails":["bob@acme.com"]}`,
+			`{"data":[{"email":"bob@acme.com","result":"unknown","reason":"unavailable","checks":null,"credits_used":0}],"credits_used":0}`},
+		{"Emails.List by date", func(c *Client) (any, error) {
+			return c.Emails.List(ctx, &ListEmailsParams{From: "2026-12-01", To: "2026-12-10", TZ: "Asia/Jakarta"})
+		}, "GET", "/v1/emails?from=2026-12-01&to=2026-12-10&tz=Asia%2FJakarta", "", listJSON("")},
+		{"Domains.DMARCReport", func(c *Client) (any, error) {
+			return c.Domains.DMARCReport(ctx, "dom_1", &DMARCReportParams{Days: 7})
+		}, "GET", "/v1/domains/dom_1/dmarc?days=7", "",
+			`{"host":"_dmarc.acme.com","record":"v=DMARC1; p=none","policy":"none","reporting":true,"suggested_record":"v=DMARC1; p=none","days":7,"reports":1,"reporters":["google.com"],"first_report_at":"2026-12-01T00:00:00Z","last_report_at":"2026-12-02T00:00:00Z","messages":10,"passed":9,"sources":[{"name":"Postilon","postilon":true,"ips":1,"messages":10,"passed":9,"dkim":9,"spf":9,"quarantined":1,"rejected":0}]}`},
 		{"Emails.Check", func(c *Client) (any, error) {
 			return c.Emails.Check(ctx, &CheckEmailParams{Subject: "Hi", HTML: "<p/>"})
 		}, "POST", "/v1/emails/check", `{"subject":"Hi","html":"<p/>"}`,
@@ -818,7 +829,7 @@ func TestRoutes(t *testing.T) {
 			if c.Method != r.method || c.RequestURI != r.uri {
 				t.Errorf("request = %s %s, want %s %s", c.Method, c.RequestURI, r.method, r.uri)
 			}
-			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.12.0" {
+			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.13.0" {
 				t.Errorf("headers = %v", c.Header)
 			}
 			if _, ok := c.Header["Idempotency-Key"]; ok {

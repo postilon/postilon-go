@@ -37,8 +37,8 @@ Every method takes a `context.Context` first and returns the decoded response. `
 
 | Field | Methods |
 | --- | --- |
-| `client.Emails` | `Send`, `SendBatchEmails` (up to 1,000 whole emails, as Resend's batch send; no attachments), `SendBatch` (up to 1,000 recipients of shared content), both all or nothing unless given `SendBatchOptions{Validation: BatchValidationPermissive}`, which leaves out the emails that fail a check and lists them in `Errors`, `Get`, `List`, `Update` (reschedule a scheduled email), `Cancel` (a queued or scheduled email), `Validate` (whether an address can receive mail; 40 credits), `ExportCSV` (every email, as CSV) |
-| `client.Domains` | `Create` (with Resend's `CustomReturnPath`), `List`, `Get`, `Verify` (check DNS now), `ConnectLink` and `ZoneFile` (add the records at the DNS provider), `Update` (tracking, inbound), `Delete`, `GetTracking`, `SetTracking`, `VerifyTracking`, `DeleteTracking` (a custom tracking subdomain) |
+| `client.Emails` | `Send`, `SendBatchEmails` (up to 1,000 whole emails, as Resend's batch send; no attachments), `SendBatch` (up to 1,000 recipients of shared content), both all or nothing unless given `SendBatchOptions{Validation: BatchValidationPermissive}`, which leaves out the emails that fail a check and lists them in `Errors`, `Get`, `List`, `Update` (reschedule a scheduled email), `Cancel` (a queued or scheduled email), `Validate` and `ValidateBatch` (whether an address can receive mail; 40 credits each), `ExportCSV` (every email, as CSV) |
+| `client.Domains` | `Create` (with Resend's `CustomReturnPath`), `List`, `Get`, `Verify` (check DNS now), `ConnectLink` and `ZoneFile` (add the records at the DNS provider), `DMARCReport` (who sends in the domain's name), `Update` (tracking, inbound), `Delete`, `GetTracking`, `SetTracking`, `VerifyTracking`, `DeleteTracking` (a custom tracking subdomain) |
 | `client.Templates` | `Create`, `List`, `Get`, `Update` (the draft), `Publish`, `Duplicate`, `ListVersions`, `GetVersion`, `RestoreVersion`, `Delete` |
 | `client.Files` | `Upload`, `List`, `Delete` |
 | `client.Suppressions` | `List`, `Create` (in every stream, or one), `Delete` |

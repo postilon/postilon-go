@@ -319,8 +319,12 @@ type ListEmailsParams struct {
 	Q string
 	// Source is api or smtp.
 	Source string
-	// Days keeps emails created in the last N days.
+	// Days keeps emails created in the last N days; From and To win over it.
 	Days int
+	// From keeps emails created on this day (YYYY-MM-DD) or later, To on this day or earlier.
+	From, To string
+	// TZ is an IANA time zone for From and To, UTC when empty.
+	TZ string
 	// Stream keeps emails sent in this stream.
 	Stream string
 	// APIKeyID keeps emails sent with this API key, through the API or the SMTP relay.
@@ -362,6 +366,14 @@ type EmailValidation struct {
 	Checks *AddressChecks `json:"checks"`
 	// CreditsUsed is 40, or 0 with a test key or when the address was not looked up.
 	CreditsUsed int `json:"credits_used"`
+}
+
+// EmailValidationList is the answer of Emails.ValidateBatch, the addresses in the order of the
+// request. An address without an answer has the Result unknown and the Reason unavailable, and cost
+// nothing.
+type EmailValidationList struct {
+	Data        []EmailValidation `json:"data"`
+	CreditsUsed int               `json:"credits_used"`
 }
 
 // AddressChecks is how sure Postilon is that each is true of an address: low, medium or high, empty
@@ -531,6 +543,53 @@ type UpdateDomainParams struct {
 	TLS *string `json:"tls,omitempty"`
 	// InboundDomain receives email on this domain or a subdomain of it; "" turns inbound off.
 	InboundDomain *string `json:"inbound_domain,omitempty"`
+}
+
+// DMARCReportParams is how many days Domains.DMARCReport goes back.
+type DMARCReportParams struct {
+	// Days is 7, 30 (the default) or 90.
+	Days int
+}
+
+// DMARCReport is a domain's DMARC record, and what mail providers reported about the mail sent in
+// its name.
+type DMARCReport struct {
+	// Host is where the record is, or belongs: _dmarc.<domain>.
+	Host string `json:"host"`
+	// Record is the record DNS has now, empty without one, and Policy its policy: none, quarantine or
+	// reject.
+	Record string `json:"record"`
+	Policy string `json:"policy"`
+	// Reporting is whether the record sends reports to Postilon, and SuggestedRecord one that does.
+	Reporting       bool   `json:"reporting"`
+	SuggestedRecord string `json:"suggested_record"`
+	Days            int    `json:"days"`
+	Reports         int    `json:"reports"`
+	// Reporters are who sent reports, such as google.com.
+	Reporters []string `json:"reporters"`
+	// FirstReportAt is the day the oldest report covers, LastReportAt when the newest arrived.
+	FirstReportAt *time.Time `json:"first_report_at"`
+	LastReportAt  *time.Time `json:"last_report_at"`
+	Messages      int        `json:"messages"`
+	// Passed counts the messages that passed DMARC: SPF or DKIM, for the domain itself.
+	Passed int `json:"passed"`
+	// Sources are the senders with most messages first, at most 100.
+	Sources []DMARCSource `json:"sources"`
+}
+
+// DMARCSource is a sender of mail in a domain's name.
+type DMARCSource struct {
+	// Name is Postilon, the organization the servers belong to, such as google.com, or an IP address.
+	Name     string `json:"name"`
+	Postilon bool   `json:"postilon"`
+	// IPs counts the IP addresses it sent from.
+	IPs         int `json:"ips"`
+	Messages    int `json:"messages"`
+	Passed      int `json:"passed"`
+	DKIM        int `json:"dkim"`
+	SPF         int `json:"spf"`
+	Quarantined int `json:"quarantined"`
+	Rejected    int `json:"rejected"`
 }
 
 // DomainConnectLink is how a domain's DNS provider can add its records.
@@ -1391,6 +1450,10 @@ type Contact struct {
 	Properties   map[string]any `json:"properties"`
 	CreatedAt    time.Time      `json:"created_at"`
 	UpdatedAt    time.Time      `json:"updated_at"`
+	// LastOpenedAt is when the contact last opened a broadcast or automation email, to the hour; opens
+	// by the email app itself don't count. LastClickedAt is when it last clicked in one.
+	LastOpenedAt  *time.Time `json:"last_opened_at"`
+	LastClickedAt *time.Time `json:"last_clicked_at"`
 }
 
 // SegmentRef names a segment to add a contact to.
@@ -1561,13 +1624,14 @@ type SegmentConditions struct {
 	// Type is rule, and or or.
 	Type string `json:"type"`
 	// Field is contact.email, contact.first_name, contact.last_name, contact.unsubscribed,
-	// contact.created_at, contact.properties.<key> or topic.<topic_id> (true when the contact
-	// receives it).
+	// contact.created_at, contact.last_opened_at, contact.last_clicked_at, contact.properties.<key> or
+	// topic.<topic_id> (true when the contact receives it).
 	Field string `json:"field,omitempty"`
 	// Operator is eq, neq, gt, gte, lt, lte, contains, starts_with, ends_with, exists or is_empty, or
-	// for contact.created_at within_days or older_than_days.
+	// for contact.created_at within_days or older_than_days, or for contact.last_opened_at and
+	// contact.last_clicked_at within_days, not_within_days (never counts too), exists or is_empty.
 	Operator string `json:"operator,omitempty"`
-	// Value has the field's type; it is a number of days for contact.created_at.
+	// Value has the field's type; it is a number of days for the fields about time.
 	Value any                 `json:"value,omitempty"`
 	Rules []SegmentConditions `json:"rules,omitempty"`
 }
