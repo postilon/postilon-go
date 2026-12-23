@@ -37,7 +37,7 @@ Every method takes a `context.Context` first and returns the decoded response. `
 
 | Field | Methods |
 | --- | --- |
-| `client.Emails` | `Send`, `SendBatchEmails` (up to 100 whole emails, as Resend's batch send; no attachments), `SendBatch` (up to 100 recipients of shared content), both all or nothing unless given `SendBatchOptions{Validation: BatchValidationPermissive}`, which leaves out the emails that fail a check and lists them in `Errors`, `Get`, `List`, `Update` (reschedule a scheduled email), `Cancel` (a queued or scheduled email), `ExportCSV` (every email, as CSV) |
+| `client.Emails` | `Send`, `SendBatchEmails` (up to 1,000 whole emails, as Resend's batch send; no attachments), `SendBatch` (up to 1,000 recipients of shared content), both all or nothing unless given `SendBatchOptions{Validation: BatchValidationPermissive}`, which leaves out the emails that fail a check and lists them in `Errors`, `Get`, `List`, `Update` (reschedule a scheduled email), `Cancel` (a queued or scheduled email), `Validate` (whether an address can receive mail; 40 credits), `ExportCSV` (every email, as CSV) |
 | `client.Domains` | `Create` (with Resend's `CustomReturnPath`), `List`, `Get`, `Verify` (check DNS now), `ConnectLink` and `ZoneFile` (add the records at the DNS provider), `Update` (tracking, inbound), `Delete`, `GetTracking`, `SetTracking`, `VerifyTracking`, `DeleteTracking` (a custom tracking subdomain) |
 | `client.Templates` | `Create`, `List`, `Get`, `Update` (the draft), `Publish`, `Duplicate`, `ListVersions`, `GetVersion`, `RestoreVersion`, `Delete` |
 | `client.Files` | `Upload`, `List`, `Delete` |
@@ -116,7 +116,7 @@ Send in a stream with `Stream` on `SendEmailParams` (or on `SendBatchParams`, fo
 
 ## Test keys
 
-`ps_test_…` keys are for development: emails are accepted, rendered and reported like real ones, but nothing is delivered and no credits are used, and any `From` address works. `ps_live_…` keys send real mail from a [verified domain](https://postilon.com/docs/domains). The SDK treats both the same.
+`ps_test_…` keys are for development: emails are accepted, rendered and reported like real ones, but nothing is delivered and nothing counts toward your plan, and any `From` address works. `ps_live_…` keys send real mail from a [verified domain](https://postilon.com/docs/domains). The SDK treats both the same.
 
 ## Idempotency
 
@@ -356,7 +356,7 @@ sent, err := client.Emails.List(ctx, &postilon.ListEmailsParams{APIKeyID: create
 
 `CreateAPIKeyParams` also takes `Environment` (`live` or `test`), `ExpiresInDays` and `DomainID`, which lets the key send only from that domain. With the scope `custom`, `Permissions` such as `map[string]string{"emails": "write", "domains": "read"}` open only those [parts of the API](https://postilon.com/docs/api#key-permissions). A key cannot create one that may do more than itself (`403 insufficient_scope`). `Revoke` stops a key at once.
 
-`client.Credits.Get` returns the `CreditBalance`, the `NextExpiry` and `LiveSent24h`, and `ListLedger` every change of the balance, newest first. Credits are bought in the dashboard.
+`client.Credits.Get` returns the `Plan` with its `Emails` and `Used` this month, the `CreditBalance` for emails beyond it, the `NextExpiry` and `LiveSent24h`, and `ListLedger` every change of the balance, newest first. Plans and credits are bought in the dashboard.
 
 ## Inboxes
 

@@ -258,7 +258,7 @@ type SendBatchParams struct {
 	ClickTracking *bool `json:"click_tracking,omitempty"`
 	// ExpiresAt is when these emails are no longer of use, as in SendEmailParams.
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
-	// Batch holds 1 to 100 emails.
+	// Batch holds 1 to 1,000 emails.
 	Batch []BatchEmail `json:"batch"`
 }
 
@@ -348,6 +348,37 @@ type EmailCheck struct {
 	Issues []EmailIssue `json:"issues"`
 	// Links are the email's links and images, each once.
 	Links []CheckedLink `json:"links"`
+}
+
+// EmailValidation is whether mail to an address is likely to arrive.
+type EmailValidation struct {
+	Email string `json:"email"`
+	// Result is deliverable, risky or undeliverable.
+	Result string `json:"result"`
+	// Reason is why the address is not deliverable, empty when it is: invalid_syntax, no_mail_server,
+	// mailbox_not_found, disposable, random, role_address or low_confidence; new ones may be added.
+	Reason string `json:"reason"`
+	// Checks is nil when the address was not looked up.
+	Checks *AddressChecks `json:"checks"`
+	// CreditsUsed is 40, or 0 with a test key or when the address was not looked up.
+	CreditsUsed int `json:"credits_used"`
+}
+
+// AddressChecks is how sure Postilon is that each is true of an address: low, medium or high, empty
+// without an answer.
+type AddressChecks struct {
+	// Syntax is that it is written as an address.
+	Syntax string `json:"syntax"`
+	// DNS is that the domain can receive email.
+	DNS string `json:"dns"`
+	// Mailbox is that the mailbox exists.
+	Mailbox string `json:"mailbox"`
+	// Disposable is that it is a temporary address.
+	Disposable string `json:"disposable"`
+	// Role is that it belongs to a role, such as info@, not a person.
+	Role string `json:"role"`
+	// Random is that it looks like random text.
+	Random string `json:"random"`
 }
 
 // EmailIssue is a problem in an email.
@@ -762,6 +793,10 @@ type InboundAttachment struct {
 	Size int `json:"size"`
 	// ContentID is set for an inline image the HTML shows as cid:<ContentID>.
 	ContentID string `json:"content_id,omitempty"`
+	// DownloadURL downloads the file without an API key until ExpiresAt, 72 hours after the event or
+	// the answer. In webhook events and Inbound.Get; empty when the email is marked as spam.
+	DownloadURL string     `json:"download_url,omitempty"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 }
 
 // InboundEmail is an email received on an inbound domain, one per recipient. Its content is
@@ -1202,6 +1237,9 @@ type InboxAttachment struct {
 	Filename    string `json:"filename"`
 	ContentType string `json:"content_type"`
 	Size        int    `json:"size,omitempty"`
+	// DownloadURL downloads a received file without an API key until ExpiresAt; only in webhook events.
+	DownloadURL string     `json:"download_url,omitempty"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 }
 
 // InboxMessage is a message of a thread: received (inb_…) or sent by the inbox (msg_…).
@@ -1969,10 +2007,13 @@ type Automation struct {
 	// Steps have an empty Config in Automations.List.
 	Steps []AutomationStep `json:"steps"`
 	// ExitEvents are the events that end a contact's run early.
-	ExitEvents  []AutomationExitEvent `json:"exit_events"`
-	ActivatedAt *time.Time            `json:"activated_at"`
-	CreatedAt   time.Time             `json:"created_at"`
-	UpdatedAt   time.Time             `json:"updated_at"`
+	ExitEvents []AutomationExitEvent `json:"exit_events"`
+	// ExitCondition ends a contact's run early, before its next step, once the contact matches it;
+	// null without one.
+	ExitCondition json.RawMessage `json:"exit_condition"`
+	ActivatedAt   *time.Time      `json:"activated_at"`
+	CreatedAt     time.Time       `json:"created_at"`
+	UpdatedAt     time.Time       `json:"updated_at"`
 	// Stats is set by Automations.Get.
 	Stats *AutomationStats `json:"stats,omitempty"`
 }
@@ -1997,6 +2038,9 @@ type CreateAutomationParams struct {
 	Steps   []AutomationStep   `json:"steps,omitempty"`
 	// ExitEvents, at most 5, end a contact's run early.
 	ExitEvents []AutomationExitEvent `json:"exit_events,omitempty"`
+	// ExitCondition is a condition checked before each step: once the contact matches, its run ends as
+	// exited. Fields start with contact., segment., topic. or event.
+	ExitCondition json.RawMessage `json:"exit_condition,omitempty"`
 	// Status active activates the automation at once; empty keeps a draft.
 	Status string `json:"status,omitempty"`
 }
@@ -2008,6 +2052,8 @@ type UpdateAutomationParams struct {
 	Steps   []AutomationStep   `json:"steps,omitempty"`
 	// ExitEvents replace the automation's; a pointer to an empty list removes them.
 	ExitEvents *[]AutomationExitEvent `json:"exit_events,omitempty"`
+	// ExitCondition replaces the automation's; json.RawMessage("null") removes it.
+	ExitCondition json.RawMessage `json:"exit_condition,omitempty"`
 }
 
 // ListAutomationsParams filters GET /v1/automations.
@@ -2026,10 +2072,10 @@ type AutomationRun struct {
 	Email        string `json:"email"`
 	// Status is running, completed, skipped, canceled, quota_exceeded, failed or exited.
 	Status string `json:"status"`
-	// StatusReason is such as contact_deleted, skip_repeats, exit_event, marketing_limit_reached,
+	// StatusReason is such as contact_deleted, skip_repeats, exit_event, exit_condition, marketing_limit_reached,
 	// card_required or internal_error.
 	StatusReason string `json:"status_reason,omitempty"`
-	// ExitEvent is the exit event that ended an exited run.
+	// ExitEvent is the exit event that ended an exited run; empty when the exit condition did.
 	ExitEvent string `json:"exit_event,omitempty"`
 	// CurrentStep is the key of the step the run is at.
 	CurrentStep string `json:"current_step"`
@@ -2310,7 +2356,7 @@ type AnalyticsReport struct {
 // WorkspaceUsage is the answer to Workspaces.Usage.
 type WorkspaceUsage struct {
 	Domains int `json:"domains"`
-	// DomainsLimit is 3 until the first top-up, -1 for no limit.
+	// DomainsLimit is how many domains the plan allows, -1 for no limit.
 	DomainsLimit int `json:"domains_limit"`
 	// APIRateLimit is the requests per second the workspace may make.
 	APIRateLimit int `json:"api_rate_limit"`
@@ -2383,14 +2429,34 @@ type CreditsParams struct {
 	TZ string
 }
 
-// CreditsSummary is the workspace's credit balance, the answer to Credits.Get.
+// Plan is the workspace's monthly plan. Its emails are used before credits.
+type Plan struct {
+	// ID is free, or a paid plan such as pro_30k.
+	ID string `json:"id"`
+	// Next is a smaller plan that starts at ResetsAt, or "".
+	Next string `json:"next"`
+	// EndsAt is when a canceled plan ends, or nil.
+	EndsAt *time.Time `json:"ends_at"`
+	// Emails are the plan's emails this month: one per recipient, and one more for each MB of
+	// attachments above the first.
+	Emails int `json:"emails"`
+	Used   int `json:"used"`
+	// ResetsAt is when the next month starts, nil without emails. Unused emails do not carry over.
+	ResetsAt *time.Time `json:"resets_at"`
+	// UnpaidSince is since when the renewal could not be charged, or nil. The emails stop 3 days later.
+	UnpaidSince *time.Time `json:"unpaid_since"`
+}
+
+// CreditsSummary is the workspace's plan and credit balance, the answer to Credits.Get.
 type CreditsSummary struct {
+	Plan Plan `json:"plan"`
+	// CreditBalance is the credits for emails beyond the plan's.
 	CreditBalance int `json:"credit_balance"`
 	// NextExpiry is the next unused credits to expire (credits last 90 days), or nil.
 	NextExpiry *CreditExpiry `json:"next_expiry"`
 	// LiveSent24h counts the live recipients sent in the last 24 hours.
 	LiveSent24h int `json:"live_sent_24h"`
-	// MonthlyUsage is the credits used per month, the last 12 months with any use, newest first.
+	// MonthlyUsage is the emails used per month, the plan's and credits, the last 12 months with any use, newest first.
 	MonthlyUsage []MonthUsage `json:"monthly_usage"`
 }
 

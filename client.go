@@ -28,7 +28,7 @@ import (
 
 const (
 	// Version is the version of this package.
-	Version = "1.11.0"
+	Version = "1.12.0"
 	// DefaultBaseURL is the address of the Postilon API.
 	DefaultBaseURL = "https://api.postilon.com"
 
@@ -227,7 +227,7 @@ func (r *Emails) Send(ctx context.Context, params *SendEmailParams) (*SendEmailR
 	return out, nil
 }
 
-// SendBatch sends up to 100 emails (POST /v1/emails/batch). One email that cannot be sent refuses the
+// SendBatch sends up to 1,000 emails (POST /v1/emails/batch). One email that cannot be sent refuses the
 // whole batch, unless options ask for BatchValidationPermissive.
 func (r *Emails) SendBatch(ctx context.Context, params *SendBatchParams, options ...SendBatchOptions) (*SendBatchResponse, error) {
 	return r.sendBatch(ctx, params, options)
@@ -245,7 +245,7 @@ func (r *Emails) sendBatch(ctx context.Context, body any, options []SendBatchOpt
 	return out, nil
 }
 
-// SendBatchEmails sends up to 100 whole emails, each with its own sender, recipients, content and
+// SendBatchEmails sends up to 1,000 whole emails, each with its own sender, recipients, content and
 // send time (POST /v1/emails/batch with a list, as Resend's batch send). The emails cannot have
 // Attachments, and their IdempotencyKey is not used: give one for the batch in options, as for SendBatch.
 func (r *Emails) SendBatchEmails(ctx context.Context, emails []SendEmailParams, options ...SendBatchOptions) (*SendBatchResponse, error) {
@@ -310,6 +310,12 @@ func (r *Emails) Cancel(ctx context.Context, emailID string) (*Email, error) {
 // Check looks for problems in an email without sending it, and opens its links. At most 20 a minute.
 func (r *Emails) Check(ctx context.Context, params *CheckEmailParams) (*EmailCheck, error) {
 	return do[EmailCheck](ctx, r.c, http.MethodPost, "/v1/emails/check", nil, params)
+}
+
+// Validate tells whether mail to an address is likely to arrive, without sending any. It costs 40
+// credits per address, for workspaces with a paid plan; at most 10 a second.
+func (r *Emails) Validate(ctx context.Context, email string) (*EmailValidation, error) {
+	return do[EmailValidation](ctx, r.c, http.MethodPost, "/v1/emails/validate", nil, map[string]string{"email": email})
 }
 
 // ExportCSV downloads the workspace's emails as CSV, newest first (GET /v1/emails/export.csv), for

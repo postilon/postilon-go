@@ -175,7 +175,7 @@ const (
 	recipientJSON       = `{"email_id":"msg_3","to":"jane@example.com","status":"delivered","sent_at":"2026-12-24T02:00:05Z"}`
 	cancelJSON          = `{"broadcast":` + broadcastJSON + `,"canceled_emails":3}`
 	broadcastTestJSON   = `{"sent":2,"email_ids":["msg_4","msg_5"]}`
-	automationJSON      = `{"id":"aut_1","name":"Welcome series","status":"active","trigger":{"type":"event","event_name":"user.created"},"steps":[{"key":"is_pro","type":"condition","config":{"type":"rule","field":"event.plan","operator":"eq","value":"pro"},"branches":{"condition_met":[{"key":"pro_welcome","type":"send_email","config":{"from":"hello@acme.com","subject":"Welcome to Pro","html":"<p>Hi</p>"}}],"condition_not_met":[{"key":"wait","type":"delay","config":{"duration":"3 days"}},{"key":"has_plan","type":"condition","config":{"type":"rule","field":"contact.plan","operator":"exists"},"branches":{"condition_met":[],"condition_not_met":[]}}]}}],"exit_events":[{"event_name":"order.paid","filter_rule":{"type":"rule","field":"event.cart_id","operator":"exists"}}],"activated_at":"2026-12-01T09:00:00Z","created_at":"2026-11-30T09:00:00Z","updated_at":"2026-12-01T09:00:00Z","stats":{"runs":10,"running":2,"completed":6,"failed":1,"canceled":0,"skipped":1,"quota_exceeded":0,"exited":0,"emails":12}}`
+	automationJSON      = `{"id":"aut_1","name":"Welcome series","status":"active","trigger":{"type":"event","event_name":"user.created"},"steps":[{"key":"is_pro","type":"condition","config":{"type":"rule","field":"event.plan","operator":"eq","value":"pro"},"branches":{"condition_met":[{"key":"pro_welcome","type":"send_email","config":{"from":"hello@acme.com","subject":"Welcome to Pro","html":"<p>Hi</p>"}}],"condition_not_met":[{"key":"wait","type":"delay","config":{"duration":"3 days"}},{"key":"has_plan","type":"condition","config":{"type":"rule","field":"contact.plan","operator":"exists"},"branches":{"condition_met":[],"condition_not_met":[]}}]}}],"exit_events":[{"event_name":"order.paid","filter_rule":{"type":"rule","field":"event.cart_id","operator":"exists"}}],"exit_condition":{"type":"rule","field":"contact.plan","operator":"eq","value":"pro"},"activated_at":"2026-12-01T09:00:00Z","created_at":"2026-11-30T09:00:00Z","updated_at":"2026-12-01T09:00:00Z","stats":{"runs":10,"running":2,"completed":6,"failed":1,"canceled":0,"skipped":1,"quota_exceeded":0,"exited":0,"emails":12}}`
 	runJSON             = `{"id":"run_1","automation_id":"aut_1","contact_id":"con_1","email":"jane@example.com","status":"failed","status_reason":"step_failed","current_step":"welcome","payload":{"plan":"pro"},"steps":[{"key":"is_pro","type":"condition","status":"completed","branch":"condition_met","started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:00Z"},{"key":"welcome","type":"send_email","status":"failed","reason":"domain_not_verified","email_id":"msg_6","started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:01Z"}],"wait_events":{},"next_run_at":null,"started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:01Z","created_at":"2026-12-01T09:00:00Z","retried_run_id":"run_2"}`
 	customEventJSON     = `{"id":"cev_1","name":"user.created","schema":{"plan":"string"},"received_30d":12,"last_received_at":"2026-12-01T09:00:00Z","created_at":"2026-11-01T09:00:00Z","updated_at":"2026-11-02T09:00:00Z"}`
 	sendEventJSON       = `{"object":"event","event":"user.created","runs_started":1}`
@@ -187,7 +187,7 @@ const (
 const (
 	apiKeyJSON         = `{"id":"key_1","workspace_id":"ws_1","name":"Billing service","key_prefix":"ps_live_AbCdEfGh...","scope":"sending_access","environment":"live","domain_id":"dom_1","stream":"receipts","last_used_at":"2026-12-02T09:00:00Z","expires_at":"2027-03-01T09:00:00Z","revoked_at":"2026-12-03T09:00:00Z","status":"revoked","created_at":"2026-12-01T09:00:00Z"}`
 	createdAPIKeyJSON  = `{"api_key":` + apiKeyJSON + `,"token":"ps_live_AbCdEfGhIjKlMnOpQrStUvWxYz012345"}`
-	creditsJSON        = `{"credit_balance":2950,"next_expiry":{"at":"2027-03-01T09:00:00Z","credits":2950},"live_sent_24h":50,"monthly_usage":[{"month":"2026-12","credits":50}]}`
+	creditsJSON        = `{"plan":{"id":"pro_30k","next":"free","ends_at":"2027-01-01T09:00:00Z","emails":30000,"used":50,"resets_at":"2027-01-01T09:00:00Z","unpaid_since":"2026-12-02T09:00:00Z"},"credit_balance":2950,"next_expiry":{"at":"2027-03-01T09:00:00Z","credits":2950},"live_sent_24h":50,"monthly_usage":[{"month":"2026-12","credits":50}]}`
 	ledgerEntryJSON    = `{"id":"cl_1","workspace_id":"ws_1","amount":3000,"balance_after":3000,"transaction_type":"signup_bonus","description":"Welcome bonus","expires_at":"2027-03-01T09:00:00Z","created_at":"2026-12-01T09:00:00Z"}`
 	workspaceUsageJSON = `{"domains":2,"domains_limit":3,"api_rate_limit":100,"members":3,"invited":1}`
 )
@@ -237,7 +237,7 @@ func TestSendEmail(t *testing.T) {
 		"Content-Type":    "application/json",
 		"Accept":          "application/json",
 		"Idempotency-Key": "receipt-order-123",
-		"User-Agent":      "postilon-go/1.11.0",
+		"User-Agent":      "postilon-go/1.12.0",
 	} {
 		if got := c.Header.Get(name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
@@ -435,6 +435,10 @@ func TestRoutes(t *testing.T) {
 		{"Templates.Create design", func(c *Client) (any, error) {
 			return c.Templates.Create(ctx, &CreateTemplateParams{Name: "Welcome", HTMLTemplate: "<p/>", Design: json.RawMessage(`{"version":1,"blocks":[]}`)})
 		}, "POST", "/v1/templates", `{"name":"Welcome","html_template":"<p/>","design":{"version":1,"blocks":[]}}`, templateJSON},
+		{"Emails.Validate", func(c *Client) (any, error) {
+			return c.Emails.Validate(ctx, "bob@acme.com")
+		}, "POST", "/v1/emails/validate", `{"email":"bob@acme.com"}`,
+			`{"email":"bob@acme.com","result":"risky","reason":"disposable","checks":{"syntax":"high","dns":"high","mailbox":"high","disposable":"high","role":"low","random":"low"},"credits_used":40}`},
 		{"Emails.Check", func(c *Client) (any, error) {
 			return c.Emails.Check(ctx, &CheckEmailParams{Subject: "Hi", HTML: "<p/>"})
 		}, "POST", "/v1/emails/check", `{"subject":"Hi","html":"<p/>"}`,
@@ -742,6 +746,9 @@ func TestRoutes(t *testing.T) {
 		{"Automations.Update without exit events", func(c *Client) (any, error) {
 			return c.Automations.Update(ctx, "aut_1", &UpdateAutomationParams{ExitEvents: &[]AutomationExitEvent{}})
 		}, "PATCH", "/v1/automations/aut_1", `{"exit_events":[]}`, automationJSON},
+		{"Automations.Update without exit condition", func(c *Client) (any, error) {
+			return c.Automations.Update(ctx, "aut_1", &UpdateAutomationParams{ExitCondition: json.RawMessage("null")})
+		}, "PATCH", "/v1/automations/aut_1", `{"exit_condition":null}`, automationJSON},
 		{"Automations.Delete", func(c *Client) (any, error) { return nil, c.Automations.Delete(ctx, "aut_1") }, "DELETE", "/v1/automations/aut_1", "", deletedJSON},
 		{"Automations.Activate", func(c *Client) (any, error) { return c.Automations.Activate(ctx, "aut_1") }, "POST", "/v1/automations/aut_1/activate", "", automationJSON},
 		{"Automations.Pause", func(c *Client) (any, error) { return c.Automations.Pause(ctx, "aut_1") }, "POST", "/v1/automations/aut_1/pause", "", automationJSON},
@@ -790,7 +797,7 @@ func TestRoutes(t *testing.T) {
 		{"Credits.Get with a time zone", func(c *Client) (any, error) {
 			return c.Credits.Get(ctx, &CreditsParams{TZ: "Asia/Jakarta"})
 		}, "GET", "/v1/credits?tz=Asia%2FJakarta", "", creditsJSON},
-		{"Credits.Get without an expiry", func(c *Client) (any, error) { return c.Credits.Get(ctx, &CreditsParams{}) }, "GET", "/v1/credits", "", `{"credit_balance":0,"next_expiry":null,"live_sent_24h":0,"monthly_usage":[]}`},
+		{"Credits.Get without an expiry", func(c *Client) (any, error) { return c.Credits.Get(ctx, &CreditsParams{}) }, "GET", "/v1/credits", "", `{"plan":{"id":"free","next":"","ends_at":null,"emails":0,"used":0,"resets_at":null,"unpaid_since":null},"credit_balance":0,"next_expiry":null,"live_sent_24h":0,"monthly_usage":[]}`},
 		{"Credits.ListLedger", func(c *Client) (any, error) {
 			return c.Credits.ListLedger(ctx, &ListParams{Limit: 50, Offset: 50})
 		}, "GET", "/v1/credits/ledger?limit=50&offset=50", "", listJSON(ledgerEntryJSON)},
@@ -811,7 +818,7 @@ func TestRoutes(t *testing.T) {
 			if c.Method != r.method || c.RequestURI != r.uri {
 				t.Errorf("request = %s %s, want %s %s", c.Method, c.RequestURI, r.method, r.uri)
 			}
-			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.11.0" {
+			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.12.0" {
 				t.Errorf("headers = %v", c.Header)
 			}
 			if _, ok := c.Header["Idempotency-Key"]; ok {
