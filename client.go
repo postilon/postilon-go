@@ -28,7 +28,7 @@ import (
 
 const (
 	// Version is the version of this package.
-	Version = "1.15.0"
+	Version = "1.16.0"
 	// DefaultBaseURL is the address of the Postilon API.
 	DefaultBaseURL = "https://api.postilon.com"
 
@@ -327,6 +327,12 @@ func (r *Emails) Validate(ctx context.Context, email string) (*EmailValidation, 
 // needed at the start; an address listed twice costs once, and one without an answer nothing.
 func (r *Emails) ValidateBatch(ctx context.Context, emails []string) (*EmailValidationList, error) {
 	return do[EmailValidationList](ctx, r.c, http.MethodPost, "/v1/emails/validate/batch", nil, map[string][]string{"emails": emails})
+}
+
+// Share makes a link that shows the email to anyone who has it, for 48 hours. It cannot be taken
+// back, so do not share an email with a password reset link or a code in it.
+func (r *Emails) Share(ctx context.Context, emailID string) (*SharedEmail, error) {
+	return do[SharedEmail](ctx, r.c, http.MethodPost, "/v1/emails/"+pathID(emailID)+"/share", nil, nil)
 }
 
 // ExportCSV downloads the workspace's emails as CSV, newest first (GET /v1/emails/export.csv), for
@@ -1503,4 +1509,23 @@ type Workspaces struct{ c *Client }
 // Usage returns the workspace's domains, members and request rate against its limits.
 func (r *Workspaces) Usage(ctx context.Context) (*WorkspaceUsage, error) {
 	return do[WorkspaceUsage](ctx, r.c, http.MethodGet, "/v1/workspaces/usage", nil, nil)
+}
+
+// ListAuditLog returns who changed what, and who signed in, newest first; kept for a year. It needs a
+// key with the scope custom and the permission audit_log: read, which an Owner or Admin makes in the
+// dashboard. params may be nil.
+func (r *Workspaces) ListAuditLog(ctx context.Context, params *AuditLogParams) (*List[AuditLogEntry], error) {
+	var q url.Values
+	if p := params; p != nil {
+		q = pageQuery(url.Values{}, p.Limit, p.Offset)
+		for name, value := range map[string]string{"type": p.Type, "actor": p.Actor, "from": p.From, "to": p.To, "tz": p.TZ} {
+			if value != "" {
+				q.Set(name, value)
+			}
+		}
+		if p.Days > 0 {
+			q.Set("days", strconv.Itoa(p.Days))
+		}
+	}
+	return do[List[AuditLogEntry]](ctx, r.c, http.MethodGet, "/v1/workspaces/audit-log", q, nil)
 }

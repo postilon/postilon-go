@@ -376,6 +376,14 @@ type EmailValidationList struct {
 	CreditsUsed int               `json:"credits_used"`
 }
 
+// SharedEmail is the answer of Emails.Share.
+type SharedEmail struct {
+	// URL is the page that shows the email. Links in the email do not work there.
+	URL string `json:"url"`
+	// ExpiresAt is when the link stops working, 48 hours after it was made.
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
 // AddressChecks is how sure Postilon is that each is true of an address: low, medium or high, empty
 // without an answer.
 type AddressChecks struct {
@@ -1075,8 +1083,9 @@ type ListWebhookDeliveriesParams struct {
 // array of them. Decode Data by Type:
 // EmailEventData for email.sent, email.delivered and the other email events,
 // InboundEventData for email.received, Contact for contact.*, Domain for domain.*, Suppression
-// for suppression.* (each as it was, for a deletion), InboxEventData for the inbox.* events, and
-// TestEventData for webhook.test.
+// for suppression.* (each as it was, for a deletion), CreditsLowEventData for credits.low,
+// QuotaLowEventData for quota.low, InboxEventData for the inbox.* events, and TestEventData for
+// webhook.test.
 type WebhookEvent struct {
 	ID          string          `json:"id"`
 	Type        string          `json:"type"`
@@ -1096,6 +1105,25 @@ type EmailEventData struct {
 	Metadata  map[string]string `json:"metadata"`
 	Tags      []Tag             `json:"tags"`
 	Stream    string            `json:"stream"`
+}
+
+// CreditsLowEventData is the Data of credits.low: the credits fell below the alert level set in the
+// dashboard, or ran out.
+type CreditsLowEventData struct {
+	CreditBalance int `json:"credit_balance"`
+	// AutoRechargeLimited: auto-recharge is on but reached its monthly limit.
+	AutoRechargeLimited bool `json:"auto_recharge_limited"`
+}
+
+// QuotaLowEventData is the Data of quota.low: 80% of the plan's emails this month are used, or all.
+type QuotaLowEventData struct {
+	// Plan is free, or a paid plan such as pro_30k.
+	Plan     string    `json:"plan"`
+	Emails   int       `json:"emails"`
+	Used     int       `json:"used"`
+	ResetsAt time.Time `json:"resets_at"`
+	// CreditBalance is the credits left for emails beyond the plan.
+	CreditBalance int `json:"credit_balance"`
 }
 
 // InboundEventData is the Data of email.received.
@@ -2509,6 +2537,41 @@ type WorkspaceUsage struct {
 	Invited int `json:"invited"`
 }
 
+// AuditLogParams filters Workspaces.ListAuditLog.
+type AuditLogParams struct {
+	Limit  int
+	Offset int
+	// Type is the part of the action before the dot, such as account, api_key or domain.
+	Type string
+	// Actor is a person's user ID, or api for API keys and connected apps.
+	Actor string
+	// Days keeps the last 1, 7, 30, 90 or 365 days; From and To win over it.
+	Days int
+	// From keeps entries made on this day (YYYY-MM-DD) or later, To on this day or earlier.
+	From, To string
+	// TZ is an IANA time zone for From and To, UTC when empty.
+	TZ string
+}
+
+// AuditLogEntry is one change in the workspace, or one sign-in of a member.
+type AuditLogEntry struct {
+	ID string `json:"id"`
+	// ActorType is user, api_key, app or system.
+	ActorType string `json:"actor_type"`
+	ActorID   string `json:"actor_id"`
+	// ActorName is empty for a person who deleted their account.
+	ActorName string `json:"actor_name"`
+	// ActorEmail is for people only.
+	ActorEmail string `json:"actor_email"`
+	// Action is such as api_key.created, domain.deleted or account.signed_in; new ones may be added.
+	Action     string `json:"action"`
+	TargetID   string `json:"target_id"`
+	TargetName string `json:"target_name"`
+	// Detail is what changed, by the action.
+	Detail    map[string]any `json:"detail"`
+	CreatedAt time.Time      `json:"created_at"`
+}
+
 // API keys
 
 // APIKey is an API key, without its secret.
@@ -2524,6 +2587,8 @@ type APIKey struct {
 	Permissions map[string]string `json:"permissions,omitempty"`
 	// Environment is live or test.
 	Environment string `json:"environment"`
+	// IPAllowlist, when set, are the only IPv4 ranges the key works from, in CIDR notation.
+	IPAllowlist []string `json:"ip_allowlist,omitempty"`
 	// DomainID, when set, is the only domain the key sends from.
 	DomainID string `json:"domain_id,omitempty"`
 	// Stream, when set, is the only stream the key sends in.
@@ -2546,7 +2611,8 @@ type CreateAPIKeyParams struct {
 	Scope string `json:"scope,omitempty"`
 	// Permissions, for the scope custom, give "read" or "write" (which includes read) for emails,
 	// templates, domains, audience, broadcasts, automations, inboxes, webhooks, suppressions, streams,
-	// analytics and logs. A part that is left out is closed to the key.
+	// analytics and logs. A part that is left out is closed to the key. The audit_log can only be read,
+	// and only an Owner or Admin gives it, in the dashboard.
 	Permissions map[string]string `json:"permissions,omitempty"`
 	// Environment is live (the default) or test.
 	Environment string `json:"environment,omitempty"`
@@ -2556,6 +2622,8 @@ type CreateAPIKeyParams struct {
 	DomainID string `json:"domain_id,omitempty"`
 	// Stream limits the key to sending in this stream.
 	Stream string `json:"stream,omitempty"`
+	// IPAllowlist limits the key to these IPv4 addresses or CIDR ranges, at most 50.
+	IPAllowlist []string `json:"ip_allowlist,omitempty"`
 }
 
 // CreateAPIKeyResponse is the answer to APIKeys.Create.
