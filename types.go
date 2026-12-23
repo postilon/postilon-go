@@ -1905,12 +1905,14 @@ type Broadcast struct {
 	ABTest *BroadcastABTest `json:"ab_test"`
 	// Translations are the content in other languages.
 	Translations []ContentTranslation `json:"translations"`
-	ScheduledAt  *time.Time           `json:"scheduled_at"`
-	SentAt       *time.Time           `json:"sent_at"`
-	Recipients   int                  `json:"recipients"`
-	CreatedAt    time.Time            `json:"created_at"`
-	UpdatedAt    time.Time            `json:"updated_at"`
-	Stats        *BroadcastStats      `json:"stats,omitempty"`
+	// BestTime sends each contact's email at the hour they usually open email, within 24 hours of the start.
+	BestTime    bool            `json:"best_time"`
+	ScheduledAt *time.Time      `json:"scheduled_at"`
+	SentAt      *time.Time      `json:"sent_at"`
+	Recipients  int             `json:"recipients"`
+	CreatedAt   time.Time       `json:"created_at"`
+	UpdatedAt   time.Time       `json:"updated_at"`
+	Stats       *BroadcastStats `json:"stats,omitempty"`
 }
 
 // BroadcastStats counts a sent broadcast's emails by outcome.
@@ -2044,6 +2046,9 @@ type CreateBroadcastParams struct {
 	ABTest  *BroadcastABTestParams `json:"ab_test,omitempty"`
 	// Translations are the content in up to 20 other languages; not together with ABTest.
 	Translations []ContentTranslation `json:"translations,omitempty"`
+	// BestTime sends each contact's email at the hour they usually open email, within 24 hours of the
+	// start; not together with ABTest.
+	BestTime bool `json:"best_time,omitempty"`
 	// Send sends the broadcast at once, or at ScheduledAt, instead of keeping a draft.
 	Send        bool       `json:"send,omitempty"`
 	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
@@ -2068,6 +2073,8 @@ type UpdateBroadcastParams struct {
 	RemoveABTest bool `json:"-"`
 	// Translations replaces all of them; an empty list removes them. Not together with ABTest.
 	Translations *[]ContentTranslation `json:"translations,omitempty"`
+	// BestTime sends each contact's email at the hour they usually open email. Not together with ABTest.
+	BestTime *bool `json:"best_time,omitempty"`
 }
 
 // MarshalJSON sends ab_test as null for RemoveABTest.
