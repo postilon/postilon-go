@@ -732,6 +732,34 @@ type TemplateVariable struct {
 	FallbackValue any `json:"fallback_value"`
 }
 
+// CreateEditorSessionParams is the body of POST /v1/templates/{id}/editor-sessions.
+type CreateEditorSessionParams struct {
+	// Origins are the sites that may show the editor, 1 to 10, such as https://app.acme.com;
+	// http://localhost:3000 works too.
+	Origins []string `json:"origins"`
+	// Customer is your own ID or name for whoever edits, up to 100 characters. Their uploaded images
+	// are shown only to the same customer, and the audit log names them. The template's ID when empty.
+	Customer string `json:"customer,omitempty"`
+	// CanPublish lets them publish. Without it they save drafts, which you publish with Publish.
+	CanPublish bool `json:"can_publish,omitempty"`
+	// ExpiresIn is the seconds until the session ends, 300 to 43200 (12 hours); an hour when 0.
+	ExpiresIn int `json:"expires_in,omitempty"`
+}
+
+// EditorSession lets someone without a Postilon account edit one template.
+type EditorSession struct {
+	ID         string    `json:"id"`
+	TemplateID string    `json:"template_id"`
+	Origins    []string  `json:"origins"`
+	Customer   string    `json:"customer"`
+	CanPublish bool      `json:"can_publish"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	CreatedAt  time.Time `json:"created_at"`
+	// URL is the address for the iframe. It holds the session's token and is shown only here: give it
+	// to nobody but the person who edits.
+	URL string `json:"url"`
+}
+
 // TemplateVersion is a version a template was published in. The highest is the one emails use.
 type TemplateVersion struct {
 	TemplateID string `json:"template_id"`
@@ -1822,6 +1850,7 @@ type Form struct {
 	// Domain is the domain whose tracking subdomain the form is on; empty for Postilon's address.
 	Domain       string           `json:"domain"`
 	Confirmation FormConfirmation `json:"confirmation"`
+	Page         FormPage         `json:"page"`
 	// URL is the form's page, which also takes its signups.
 	URL string `json:"url"`
 	// Signups counts the people who signed up; with double opt-in, those who confirmed.
@@ -1862,6 +1891,54 @@ type FormTurnstile struct {
 	SecretKey string `json:"secret_key,omitempty"`
 }
 
+// FormPage is what surrounds the form on its page: a landing page once it has an image or a section.
+type FormPage struct {
+	// ImageURL is shown next to the form, and in link previews.
+	ImageURL string `json:"image_url"`
+	// Sections are below the form, at most 20.
+	Sections []FormPageSection `json:"sections"`
+	// Links are at the foot of the page, at most 10.
+	Links []FormPageLink `json:"links"`
+	// MetaDescription is for search engines and link previews.
+	MetaDescription string `json:"meta_description"`
+	// Indexed: search engines may show the page; only on your own domain.
+	Indexed bool `json:"indexed"`
+}
+
+// FormPageSection is a part of a landing page. Texts are plain, never HTML.
+type FormPageSection struct {
+	// Type is text, image, features, faq or quote.
+	Type string `json:"type"`
+	// Title of a quote is who said it.
+	Title string `json:"title,omitempty"`
+	// Text of an image is what it shows.
+	Text     string `json:"text,omitempty"`
+	ImageURL string `json:"image_url,omitempty"`
+	// Items are those of features and faq, at most 20.
+	Items []FormPageItem `json:"items,omitempty"`
+}
+
+// FormPageItem is one entry of a features or faq section.
+type FormPageItem struct {
+	Title string `json:"title"`
+	Text  string `json:"text,omitempty"`
+}
+
+// FormPageLink is a link at the foot of a landing page.
+type FormPageLink struct {
+	Label string `json:"label"`
+	URL   string `json:"url"`
+}
+
+// FormPageParams changes only the fields that are set; Sections and Links each replace the whole list.
+type FormPageParams struct {
+	ImageURL        *string            `json:"image_url,omitempty"`
+	Sections        *[]FormPageSection `json:"sections,omitempty"`
+	Links           *[]FormPageLink    `json:"links,omitempty"`
+	MetaDescription *string            `json:"meta_description,omitempty"`
+	Indexed         *bool              `json:"indexed,omitempty"`
+}
+
 // FormParams is the body of POST /v1/forms, where Name is required, and PATCH /v1/forms/{id}. An
 // update changes only the fields that are set.
 type FormParams struct {
@@ -1886,6 +1963,8 @@ type FormParams struct {
 	// empty string for Postilon's address.
 	Domain       *string           `json:"domain,omitempty"`
 	Confirmation *FormConfirmation `json:"confirmation,omitempty"`
+	// Page is what surrounds the form on its page.
+	Page *FormPageParams `json:"page,omitempty"`
 }
 
 // FormSubmission is the latest signup of an address with a form.
@@ -2701,7 +2780,8 @@ type AuditLogParams struct {
 // AuditLogEntry is one change in the workspace, or one sign-in of a member.
 type AuditLogEntry struct {
 	ID string `json:"id"`
-	// ActorType is user, api_key, app or system.
+	// ActorType is user, api_key, app, editor or system. For editor, someone in the embedded template
+	// editor, ActorName is the session's customer.
 	ActorType string `json:"actor_type"`
 	ActorID   string `json:"actor_id"`
 	// ActorName is empty for a person who deleted their account.

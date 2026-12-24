@@ -278,6 +278,17 @@ b, err = client.Broadcasts.Send(ctx, b.ID, &postilon.SendBroadcastParams{Schedul
 
 A scheduled broadcast that the plan no longer allows when its time comes goes back to draft with `StatusReason` set (`card_required`, `contacts_over_limit` or `marketing_limit_reached`). `client.Marketing.Usage` reports where the workspace stands.
 
+## Template editor in your product
+
+On a Scale plan, let one of your own customers edit a template inside your product. Make a session on your server and show its `URL` in an iframe ([guide](https://postilon.com/docs/embedded-editor)):
+
+```go
+session, err := client.Templates.CreateEditorSession(ctx, "tmpl_…", &postilon.CreateEditorSessionParams{
+	Origins:  []string{"https://app.acme.com"},
+	Customer: "shop_1",
+})
+```
+
 ## Events and automations
 
 An [automation](https://postilon.com/docs/automations) sends marketing email when its trigger fires. Send a custom event when something happens in your app, with an idempotency key built from your own record:

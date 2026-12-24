@@ -162,7 +162,7 @@ const (
 	segmentJSON         = `{"id":"seg_1","name":"Customers","contact_count":42,"created_at":"2026-11-01T09:00:00Z","conditions":{"type":"rule","field":"contact.properties.plan","operator":"eq","value":"pro"}}`
 	topicJSON           = `{"id":"top_1","name":"Product news","description":"Monthly","default_subscription":"opt_in","visibility":"public","created_at":"2026-11-01T09:00:00Z"}`
 	forwardingRuleJSON  = `{"id":"fwd_1","workspace_id":"ws_1","domain_id":"dom_1","recipient":"support@reply.acme.com","from_contains":"@stripe.com","subject_contains":"","header_name":"List-Id","header_contains":"news","regex":false,"forward_to":["team@acme.com"],"webhook_id":"wh_1","enabled":true,"receiving":true,"created_at":"2026-12-22T09:00:00Z","updated_at":"2026-12-22T09:00:00Z"}`
-	formJSON            = `{"id":"frm_1","name":"Newsletter","status":"active","title":"Subscribe","description":"Monthly","fields":[{"key":"email","label":"Email address","type":"string","required":true}],"button_label":"Subscribe","success_message":"Thanks","redirect_url":"https://acme.com/thanks","segment_ids":["seg_1"],"topic_ids":["top_1"],"double_opt_in":true,"check_addresses":true,"turnstile":{"site_key":"0x4AAA"},"domain":"acme.com","confirmation":{"from":"news@acme.com","template_id":"tmpl_1","subject":"Confirm","text":"Please confirm","button_label":"Confirm","pending_message":"Check your inbox"},"url":"https://api.postilon.com/f/frm_1","signups":12,"pending":3,"created_at":"2026-11-01T09:00:00Z","updated_at":"2026-11-02T09:00:00Z"}`
+	formJSON            = `{"id":"frm_1","name":"Newsletter","status":"active","title":"Subscribe","description":"Monthly","fields":[{"key":"email","label":"Email address","type":"string","required":true}],"button_label":"Subscribe","success_message":"Thanks","redirect_url":"https://acme.com/thanks","segment_ids":["seg_1"],"topic_ids":["top_1"],"double_opt_in":true,"check_addresses":true,"turnstile":{"site_key":"0x4AAA"},"domain":"acme.com","confirmation":{"from":"news@acme.com","template_id":"tmpl_1","subject":"Confirm","text":"Please confirm","button_label":"Confirm","pending_message":"Check your inbox"},"page":{"image_url":"https://acme.com/hero.png","sections":[{"type":"faq","title":"Questions","items":[{"title":"Is it free?","text":"Yes."}]}],"links":[{"label":"Privacy","url":"https://acme.com/privacy"}],"meta_description":"Monthly news","indexed":true},"url":"https://api.postilon.com/f/frm_1","signups":12,"pending":3,"created_at":"2026-11-01T09:00:00Z","updated_at":"2026-11-02T09:00:00Z"}`
 	submissionJSON      = `{"email":"jane@example.com","fields":{"first_name":"Jane"},"status":"confirmed","contact_id":"con_1","submitted_at":"2026-11-01T09:00:00Z","confirmed_at":"2026-11-01T09:05:00Z"}`
 	contactTopicJSON    = `{"id":"top_1","name":"Product news","description":"Monthly","subscription":"opt_out"}`
 	contactConsentJSON  = `{"subscription":"opt_in","topic_id":"top_1","topic_name":"News","source":"api","source_id":"key_1","consent":{"place":"Checkout","text":"Send me news","given_at":"2026-12-01T10:00:00Z"},"created_at":"2026-12-01T10:00:01Z"}`
@@ -237,7 +237,7 @@ func TestSendEmail(t *testing.T) {
 		"Content-Type":    "application/json",
 		"Accept":          "application/json",
 		"Idempotency-Key": "receipt-order-123",
-		"User-Agent":      "postilon-go/1.22.0",
+		"User-Agent":      "postilon-go/1.23.0",
 	} {
 		if got := c.Header.Get(name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
@@ -492,6 +492,10 @@ func TestRoutes(t *testing.T) {
 		{"Templates.ListVersions", func(c *Client) (any, error) { return c.Templates.ListVersions(ctx, "tmpl_1", &ListParams{Limit: 5}) }, "GET", "/v1/templates/tmpl_1/versions?limit=5", "", listJSON(`{"template_id":"tmpl_1","version":2,"subject_template":"Hi","published_at":"2026-12-22T09:00:00Z"}`)},
 		{"Templates.GetVersion", func(c *Client) (any, error) { return c.Templates.GetVersion(ctx, "tmpl_1", 2) }, "GET", "/v1/templates/tmpl_1/versions/2", "", `{"template_id":"tmpl_1","version":2,"subject_template":"Hi","published_at":"2026-12-22T09:00:00Z"}`},
 		{"Templates.RestoreVersion", func(c *Client) (any, error) { return c.Templates.RestoreVersion(ctx, "tmpl_1", 2) }, "POST", "/v1/templates/tmpl_1/versions/2/restore", "", templateJSON},
+		{"Templates.CreateEditorSession", func(c *Client) (any, error) {
+			return c.Templates.CreateEditorSession(ctx, "tmpl_1", &CreateEditorSessionParams{Origins: []string{"https://a.com"}, Customer: "shop_1"})
+		}, "POST", "/v1/templates/tmpl_1/editor-sessions", `{"origins":["https://a.com"],"customer":"shop_1"}`, `{"id":"eds_1","template_id":"tmpl_1","origins":["https://a.com"],"customer":"shop_1","can_publish":false,"expires_at":"2026-12-24T10:00:00Z","created_at":"2026-12-24T09:00:00Z","url":"https://embed.postilon.com/editor/eds_1#pse_1"}`},
+		{"Templates.DeleteEditorSession", func(c *Client) (any, error) { return nil, c.Templates.DeleteEditorSession(ctx, "tmpl_1", "eds_1") }, "DELETE", "/v1/templates/tmpl_1/editor-sessions/eds_1", "", deletedJSON},
 		{"Templates.Delete", func(c *Client) (any, error) { return nil, c.Templates.Delete(ctx, "tmpl_1") }, "DELETE", "/v1/templates/tmpl_1", "", deletedJSON},
 
 		{"Files.Upload", func(c *Client) (any, error) {
@@ -844,7 +848,7 @@ func TestRoutes(t *testing.T) {
 			if c.Method != r.method || c.RequestURI != r.uri {
 				t.Errorf("request = %s %s, want %s %s", c.Method, c.RequestURI, r.method, r.uri)
 			}
-			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.22.0" {
+			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.23.0" {
 				t.Errorf("headers = %v", c.Header)
 			}
 			if _, ok := c.Header["Idempotency-Key"]; ok {

@@ -28,7 +28,7 @@ import (
 
 const (
 	// Version is the version of this package.
-	Version = "1.22.0"
+	Version = "1.23.0"
 	// DefaultBaseURL is the address of the Postilon API.
 	DefaultBaseURL = "https://api.postilon.com"
 
@@ -490,6 +490,18 @@ func (r *Templates) GetVersion(ctx context.Context, templateID string, version i
 // draft is published.
 func (r *Templates) RestoreVersion(ctx context.Context, templateID string, version int) (*Template, error) {
 	return do[Template](ctx, r.c, http.MethodPost, "/v1/templates/"+pathID(templateID)+"/versions/"+strconv.Itoa(version)+"/restore", nil, nil)
+}
+
+// CreateEditorSession lets one of your own customers edit this template inside your product: show the
+// answer's URL in an iframe. Call it from your server, for the person who is signed in there.
+func (r *Templates) CreateEditorSession(ctx context.Context, templateID string, params *CreateEditorSessionParams) (*EditorSession, error) {
+	return do[EditorSession](ctx, r.c, http.MethodPost, "/v1/templates/"+pathID(templateID)+"/editor-sessions", nil, params)
+}
+
+// DeleteEditorSession ends an editor session at once.
+func (r *Templates) DeleteEditorSession(ctx context.Context, templateID, sessionID string) error {
+	_, err := r.c.request(ctx, http.MethodDelete, "/v1/templates/"+pathID(templateID)+"/editor-sessions/"+pathID(sessionID), nil, nil, "", nil)
+	return err
 }
 
 // Delete deletes a template.
