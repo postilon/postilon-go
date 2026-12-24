@@ -28,7 +28,7 @@ import (
 
 const (
 	// Version is the version of this package.
-	Version = "1.21.0"
+	Version = "1.22.0"
 	// DefaultBaseURL is the address of the Postilon API.
 	DefaultBaseURL = "https://api.postilon.com"
 
@@ -260,6 +260,22 @@ func (r *Emails) Get(ctx context.Context, emailID string) (*Email, error) {
 // List returns emails, newest first. params may be nil.
 func (r *Emails) List(ctx context.Context, params *ListEmailsParams) (*List[Email], error) {
 	return do[List[Email]](ctx, r.c, http.MethodGet, "/v1/emails", emailQuery(params), nil)
+}
+
+// ListEvents returns the events of all emails, oldest first, for copying them into a warehouse. Each
+// call goes on from the last one's NextCursor. An event is listed about a minute after it was
+// recorded. params may be nil.
+func (r *Emails) ListEvents(ctx context.Context, params *ListEmailEventsParams) (*EmailEventPage, error) {
+	q := url.Values{}
+	if params != nil {
+		q = pageQuery(q, params.Limit, 0)
+		for name, v := range map[string]string{"after": params.After, "type": strings.Join(params.Types, ","), "since": params.Since} {
+			if v != "" {
+				q.Set(name, v)
+			}
+		}
+	}
+	return do[EmailEventPage](ctx, r.c, http.MethodGet, "/v1/emails/events", q, nil)
 }
 
 func emailQuery(params *ListEmailsParams) url.Values {

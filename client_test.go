@@ -237,7 +237,7 @@ func TestSendEmail(t *testing.T) {
 		"Content-Type":    "application/json",
 		"Accept":          "application/json",
 		"Idempotency-Key": "receipt-order-123",
-		"User-Agent":      "postilon-go/1.21.0",
+		"User-Agent":      "postilon-go/1.22.0",
 	} {
 		if got := c.Header.Get(name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
@@ -844,7 +844,7 @@ func TestRoutes(t *testing.T) {
 			if c.Method != r.method || c.RequestURI != r.uri {
 				t.Errorf("request = %s %s, want %s %s", c.Method, c.RequestURI, r.method, r.uri)
 			}
-			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.21.0" {
+			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.22.0" {
 				t.Errorf("headers = %v", c.Header)
 			}
 			if _, ok := c.Header["Idempotency-Key"]; ok {
@@ -1094,6 +1094,23 @@ func TestExportFilteredEmailsCSV(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c := api.only(t); c.RequestURI != "/v1/emails/export.csv?days=30&status=bounced&tag=category%3Areceipt&template_id=tmpl_1" {
+		t.Errorf("request = %s", c.RequestURI)
+	}
+}
+
+func TestListEmailEvents(t *testing.T) {
+	api := newFakeAPI(t)
+	api.setRespond(func(call) (int, http.Header, string) {
+		return 200, nil, `{"object":"list","data":[{"id":"evt_1","type":"email.delivered","created_at":"2026-12-24T09:00:00Z","workspace_id":"ws_1","data":{"email_id":"msg_1"}}],"has_more":true,"next_cursor":"cur_2"}`
+	})
+	page, err := api.client().Emails.ListEvents(context.Background(), &ListEmailEventsParams{After: "cur_1", Types: []string{"email.delivered", "email.bounced"}, Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Data) != 1 || page.Data[0].Type != "email.delivered" || !page.HasMore || page.NextCursor != "cur_2" {
+		t.Errorf("page = %+v", page)
+	}
+	if c := api.only(t); c.RequestURI != "/v1/emails/events?after=cur_1&limit=1&type=email.delivered%2Cemail.bounced" {
 		t.Errorf("request = %s", c.RequestURI)
 	}
 }

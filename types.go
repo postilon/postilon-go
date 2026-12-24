@@ -309,6 +309,30 @@ type UpdateEmailParams struct {
 	ScheduledAt time.Time `json:"scheduled_at"`
 }
 
+// ListEmailEventsParams are the options of Emails.ListEvents.
+type ListEmailEventsParams struct {
+	// After is the NextCursor of the page before; empty starts with the oldest event.
+	After string
+	// Types keeps these event types, such as email.delivered; empty keeps all.
+	Types []string
+	// Since keeps events that happened at this time (RFC 3339) or later.
+	Since string
+	// Limit is 100 when 0, at most 1000.
+	Limit int
+}
+
+// EmailEventPage is a page of email events, oldest first.
+type EmailEventPage struct {
+	// Data has the same objects as a webhook gets, their Data an EmailEventData whose Status is the
+	// email's status now.
+	Data []WebhookEvent `json:"data"`
+	// HasMore says whether more events are ready.
+	HasMore bool `json:"has_more"`
+	// NextCursor is the After of the next call, also when HasMore is false; empty when no event was
+	// found yet.
+	NextCursor string `json:"next_cursor"`
+}
+
 // ListEmailsParams filters GET /v1/emails.
 type ListEmailsParams struct {
 	Limit  int

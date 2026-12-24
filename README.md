@@ -174,6 +174,24 @@ for {
 }
 ```
 
+To copy the events of all emails into a warehouse, go on from the last cursor on each run ([guide](https://postilon.com/docs/log-tools#a-warehouse)):
+
+```go
+events := &postilon.ListEmailEventsParams{After: loadCursor(), Limit: 1000} // empty the first time
+for {
+	page, err := client.Emails.ListEvents(ctx, events)
+	if err != nil {
+		return err
+	}
+	store(page.Data)
+	events.After = page.NextCursor
+	saveCursor(events.After)
+	if !page.HasMore {
+		break
+	}
+}
+```
+
 ## Verify webhooks
 
 Each webhook request carries `X-Postilon-Signature: t=<unix>,v1=<hex>`. Verify it against the **raw** body, before any JSON parsing, with the endpoint's signing secret (`whsec_…`, returned when the endpoint is created). Signatures older than 5 minutes are refused; change that with `postilon.WithTolerance(d)`.
