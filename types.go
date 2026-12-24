@@ -1791,8 +1791,10 @@ type Form struct {
 	SegmentIDs  []string `json:"segment_ids"`
 	TopicIDs    []string `json:"topic_ids"`
 	// DoubleOptIn: people must confirm from an email before they become a contact.
-	DoubleOptIn  bool             `json:"double_opt_in"`
-	Confirmation FormConfirmation `json:"confirmation"`
+	DoubleOptIn bool `json:"double_opt_in"`
+	// CheckAddresses: temporary addresses, and domains that cannot receive email, are refused.
+	CheckAddresses bool             `json:"check_addresses"`
+	Confirmation   FormConfirmation `json:"confirmation"`
 	// URL is the form's page, which also takes its signups.
 	URL string `json:"url"`
 	// Signups counts the people who signed up; with double opt-in, those who confirmed.
@@ -1816,11 +1818,14 @@ type FormField struct {
 // FormConfirmation is the email that asks someone to confirm, and what the form says meanwhile.
 type FormConfirmation struct {
 	// From is an address on a verified domain.
-	From           string `json:"from,omitempty"`
-	Subject        string `json:"subject,omitempty"`
-	Text           string `json:"text,omitempty"`
-	ButtonLabel    string `json:"button_label,omitempty"`
-	PendingMessage string `json:"pending_message,omitempty"`
+	From string `json:"from,omitempty"`
+	// TemplateID is a published template, by ID or alias, to send instead of the texts below; it has
+	// the link as {{confirm_url}}. Point to an empty string to use the texts again.
+	TemplateID     *string `json:"template_id,omitempty"`
+	Subject        string  `json:"subject,omitempty"`
+	Text           string  `json:"text,omitempty"`
+	ButtonLabel    string  `json:"button_label,omitempty"`
+	PendingMessage string  `json:"pending_message,omitempty"`
 }
 
 // FormParams is the body of POST /v1/forms, where Name is required, and PATCH /v1/forms/{id}. An
@@ -1838,8 +1843,10 @@ type FormParams struct {
 	SegmentIDs *[]string    `json:"segment_ids,omitempty"`
 	TopicIDs   *[]string    `json:"topic_ids,omitempty"`
 	// DoubleOptIn defaults to true, which needs Confirmation.From while the form is active.
-	DoubleOptIn  *bool             `json:"double_opt_in,omitempty"`
-	Confirmation *FormConfirmation `json:"confirmation,omitempty"`
+	DoubleOptIn *bool `json:"double_opt_in,omitempty"`
+	// CheckAddresses defaults to true.
+	CheckAddresses *bool             `json:"check_addresses,omitempty"`
+	Confirmation   *FormConfirmation `json:"confirmation,omitempty"`
 }
 
 // FormSubmission is the latest signup of an address with a form.
