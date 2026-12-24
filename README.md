@@ -55,7 +55,7 @@ Every method takes a `context.Context` first and returns the decoded response. `
 | `client.Broadcasts` | `Create`, `List`, `Get`, `Update`, `Delete`, `Send` (now or scheduled), `Cancel`, `Duplicate`, `Test`, `ListRecipients` |
 | `client.Automations` | `Create`, `List`, `Get`, `Update`, `Delete`, `Activate`, `Pause`, `TestStep`, `ListRuns`, `GetRun`, `CancelRun`, `RetryRun` |
 | `client.Events` | `Send`, `Create`, `List`, `Get`, `Update` (the schema), `Delete` |
-| `client.Marketing` | `Usage`, `GetSettings`, `UpdateSettings` (the postal address broadcasts show) |
+| `client.Marketing` | `Usage`, `GetSettings`, `UpdateSettings` (the postal address broadcasts show, and the [limit per contact](https://postilon.com/docs/broadcasts#limit-per-contact)) |
 | `client.Analytics` | `Get` (emails per day, rates, sender domains and bounces) |
 | `client.APIKeys` | `Create`, `List`, `Pause`, `Resume`, `Revoke`, `Delete` |
 | `client.Credits` | `Get` (balance, next expiry, live recipients in the last 24 hours), `ListLedger` (every change of the balance) |

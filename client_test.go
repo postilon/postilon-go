@@ -170,8 +170,8 @@ const (
 	importJSON          = `{"id":"imp_1","filename":"list.csv","status":"completed","rows":10,"created":6,"updated":2,"skipped":1,"invalid":1,"suppressed":0,"created_at":"2026-11-01T09:00:00Z"}`
 	membershipJSON      = `{"contact":"jane@example.com","segment_id":"seg_1","member":true}`
 	usageJSON           = `{"contacts":120,"contacts_limit":1000,"segments":2,"segments_limit":3,"unsubscribed":4,"properties":1,"topics":2,"emails_this_month":300,"emails_limit":10000,"automation_runs_this_month":7,"card_saved":true,"plan":"free","available":true}`
-	settingsJSON        = `{"postal_address":"Acme Inc., Jl. Sudirman 1, Jakarta"}`
-	broadcastJSON       = `{"id":"bc_1","name":"December news","from":"Acme <news@acme.com>","reply_to":"hello@acme.com","subject":"What is new","preview_text":"Three things","segment_id":"seg_1","topic_id":"top_1","html":"<a href=\"{{ unsubscribe_url }}\">Unsubscribe</a>","text":"","design":{"blocks":[]},"status":"draft","status_reason":"card_required","ab_test":{"subject":"Or this?","preview_text":"","html":"<p>B</p>","text":"","design":null,"more_versions":[{"from":"Ann <ann@acme.com>"}],"sample_percent":40,"metric":"clicked","wait_hours":2,"winner_at":"2026-12-24T04:00:00Z","winner":"b","stats":{"a":{"recipients":8,"delivered":8,"opened":4,"machine_opened":1,"clicked":1,"bounced":0,"complained":0,"unsubscribed":0,"failed":0,"canceled":0},"b":{"recipients":8,"delivered":7,"opened":5,"machine_opened":1,"clicked":3,"bounced":1,"complained":0,"unsubscribed":0,"failed":0,"canceled":0}},"result":{"leader":"b","confidence":61.5,"significant":false}},"translations":[{"language":"id","subject":"Kabar Desember"}],"best_time":true,"scheduled_at":"2026-12-24T02:00:00Z","sent_at":null,"recipients":40,"created_at":"2026-12-01T09:00:00Z","updated_at":"2026-12-02T09:00:00Z","stats":{"recipients":40,"delivered":38,"opened":20,"machine_opened":1,"clicked":5,"bounced":1,"complained":0,"unsubscribed":1,"failed":1,"canceled":0}}`
+	settingsJSON        = `{"postal_address":"Acme Inc., Jl. Sudirman 1, Jakarta","contact_limit":{"emails":3,"days":7}}`
+	broadcastJSON       = `{"id":"bc_1","name":"December news","from":"Acme <news@acme.com>","reply_to":"hello@acme.com","subject":"What is new","preview_text":"Three things","segment_id":"seg_1","topic_id":"top_1","html":"<a href=\"{{ unsubscribe_url }}\">Unsubscribe</a>","text":"","design":{"blocks":[]},"status":"draft","status_reason":"card_required","ab_test":{"subject":"Or this?","preview_text":"","html":"<p>B</p>","text":"","design":null,"more_versions":[{"from":"Ann <ann@acme.com>"}],"sample_percent":40,"metric":"clicked","wait_hours":2,"winner_at":"2026-12-24T04:00:00Z","winner":"b","stats":{"a":{"recipients":8,"delivered":8,"opened":4,"machine_opened":1,"clicked":1,"bounced":0,"complained":0,"unsubscribed":0,"failed":0,"canceled":0,"limited":0},"b":{"recipients":8,"delivered":7,"opened":5,"machine_opened":1,"clicked":3,"bounced":1,"complained":0,"unsubscribed":0,"failed":0,"canceled":0,"limited":0}},"result":{"leader":"b","confidence":61.5,"significant":false}},"translations":[{"language":"id","subject":"Kabar Desember"}],"best_time":true,"scheduled_at":"2026-12-24T02:00:00Z","sent_at":null,"recipients":40,"created_at":"2026-12-01T09:00:00Z","updated_at":"2026-12-02T09:00:00Z","stats":{"recipients":40,"delivered":38,"opened":20,"machine_opened":1,"clicked":5,"bounced":1,"complained":0,"unsubscribed":1,"failed":1,"canceled":0,"limited":0}}`
 	recipientJSON       = `{"email_id":"msg_3","to":"jane@example.com","status":"delivered","sent_at":"2026-12-24T02:00:05Z"}`
 	cancelJSON          = `{"broadcast":` + broadcastJSON + `,"canceled_emails":3}`
 	broadcastTestJSON   = `{"sent":2,"email_ids":["msg_4","msg_5"]}`
@@ -237,7 +237,7 @@ func TestSendEmail(t *testing.T) {
 		"Content-Type":    "application/json",
 		"Accept":          "application/json",
 		"Idempotency-Key": "receipt-order-123",
-		"User-Agent":      "postilon-go/1.23.0",
+		"User-Agent":      "postilon-go/1.24.0",
 	} {
 		if got := c.Header.Get(name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
@@ -455,7 +455,7 @@ func TestRoutes(t *testing.T) {
 		{"Emails.Check", func(c *Client) (any, error) {
 			return c.Emails.Check(ctx, &CheckEmailParams{Subject: "Hi", HTML: "<p/>"})
 		}, "POST", "/v1/emails/check", `{"subject":"Hi","html":"<p/>"}`,
-			`{"passed":false,"issues":[{"code":"broken_link","severity":"error","message":"m"}],"links":[{"url":"https://a.co","type":"link","status":"broken","status_code":404}]}`},
+			`{"passed":false,"issues":[{"code":"broken_link","severity":"error","message":"m"}],"links":[{"url":"https://a.co","type":"link","status":"broken","status_code":404}],"spam":{"score":0.5,"threshold":5,"rules":[{"name":"SUBJ_ALL_CAPS","score":0.5,"description":"d"}]}}`},
 		{"Templates.List", func(c *Client) (any, error) { return c.Templates.List(ctx, &ListParams{Limit: 5}) }, "GET", "/v1/templates?limit=5", "", listJSON(templateJSON)},
 		{"Templates.Get", func(c *Client) (any, error) { return c.Templates.Get(ctx, "tmpl_1") }, "GET", "/v1/templates/tmpl_1", "", templateJSON},
 		{"Templates.Update", func(c *Client) (any, error) {
@@ -723,7 +723,7 @@ func TestRoutes(t *testing.T) {
 		{"Marketing.Usage", func(c *Client) (any, error) { return c.Marketing.Usage(ctx) }, "GET", "/v1/marketing/usage", "", usageJSON},
 		{"Marketing.GetSettings", func(c *Client) (any, error) { return c.Marketing.GetSettings(ctx) }, "GET", "/v1/marketing/settings", "", settingsJSON},
 		{"Marketing.UpdateSettings", func(c *Client) (any, error) {
-			return c.Marketing.UpdateSettings(ctx, &MarketingSettings{PostalAddress: "Acme Inc., Jl. Sudirman 1, Jakarta"})
+			return c.Marketing.UpdateSettings(ctx, &MarketingSettings{PostalAddress: "Acme Inc., Jl. Sudirman 1, Jakarta", ContactLimit: &ContactLimit{Emails: 3, Days: 7}})
 		}, "PUT", "/v1/marketing/settings", settingsJSON, settingsJSON},
 
 		{"Broadcasts.Create", func(c *Client) (any, error) {
@@ -848,7 +848,7 @@ func TestRoutes(t *testing.T) {
 			if c.Method != r.method || c.RequestURI != r.uri {
 				t.Errorf("request = %s %s, want %s %s", c.Method, c.RequestURI, r.method, r.uri)
 			}
-			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.23.0" {
+			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.24.0" {
 				t.Errorf("headers = %v", c.Header)
 			}
 			if _, ok := c.Header["Idempotency-Key"]; ok {

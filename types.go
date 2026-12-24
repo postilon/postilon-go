@@ -376,6 +376,27 @@ type EmailCheck struct {
 	Issues []EmailIssue `json:"issues"`
 	// Links are the email's links and images, each once.
 	Links []CheckedLink `json:"links"`
+	// Spam is how much the content looks like spam; nil for an email over 500 KB, and when no score
+	// could be had.
+	Spam *SpamScore `json:"spam"`
+}
+
+// SpamScore is SpamAssassin's opinion of an email's content; it knows nothing of the sender's
+// reputation.
+type SpamScore struct {
+	// Score is better when lower. From Threshold, 5, SpamAssassin calls an email spam.
+	Score     float64 `json:"score"`
+	Threshold float64 `json:"threshold"`
+	// Rules are what raises the score, the most first.
+	Rules []SpamRule `json:"rules"`
+}
+
+// SpamRule is something about an email that raises its spam score.
+type SpamRule struct {
+	// Name is SpamAssassin's, such as SUBJ_ALL_CAPS.
+	Name        string  `json:"name"`
+	Score       float64 `json:"score"`
+	Description string  `json:"description"`
 }
 
 // EmailValidation is whether mail to an address is likely to arrive.
@@ -432,6 +453,8 @@ type EmailIssue struct {
 	// Severity is error, which breaks the email, or warning, which may hurt how it is delivered or shown.
 	Severity string `json:"severity"`
 	Message  string `json:"message"`
+	// Clients are the email apps a limited_support issue is about, such as "Outlook for Windows (classic)".
+	Clients []string `json:"clients,omitempty"`
 }
 
 // CheckedLink is a link or image of an email.
@@ -2011,6 +2034,15 @@ type MarketingUsage struct {
 // MarketingSettings holds the postal address every broadcast shows.
 type MarketingSettings struct {
 	PostalAddress string `json:"postal_address"`
+	// ContactLimit is the most marketing emails, of all broadcasts and automations together, a
+	// contact gets; nil for no limit.
+	ContactLimit *ContactLimit `json:"contact_limit"`
+}
+
+// ContactLimit is at most Emails, 1 to 100, marketing emails to a contact within Days, 1 to 30.
+type ContactLimit struct {
+	Emails int `json:"emails"`
+	Days   int `json:"days"`
 }
 
 // Broadcasts
@@ -2062,6 +2094,9 @@ type BroadcastStats struct {
 	Unsubscribed  int `json:"unsubscribed"`
 	Failed        int `json:"failed"`
 	Canceled      int `json:"canceled"`
+	// Limited is how many were not sent because the contact had already got as many marketing emails
+	// as MarketingSettings.ContactLimit allows.
+	Limited int `json:"limited"`
 }
 
 // ABVersion is what a version of an A/B test has of its own; an empty field is the same as version A's.

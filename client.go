@@ -28,7 +28,7 @@ import (
 
 const (
 	// Version is the version of this package.
-	Version = "1.23.0"
+	Version = "1.24.0"
 	// DefaultBaseURL is the address of the Postilon API.
 	DefaultBaseURL = "https://api.postilon.com"
 
@@ -1447,12 +1447,14 @@ func (r *Marketing) Usage(ctx context.Context) (*MarketingUsage, error) {
 	return do[MarketingUsage](ctx, r.c, http.MethodGet, "/v1/marketing/usage", nil, nil)
 }
 
-// GetSettings returns the postal address every broadcast shows.
+// GetSettings returns the postal address every broadcast shows and how many marketing emails a
+// contact gets.
 func (r *Marketing) GetSettings(ctx context.Context) (*MarketingSettings, error) {
 	return do[MarketingSettings](ctx, r.c, http.MethodGet, "/v1/marketing/settings", nil, nil)
 }
 
-// UpdateSettings sets the postal address every broadcast shows.
+// UpdateSettings sets the postal address every broadcast shows and how many marketing emails a contact
+// gets: both, so start from GetSettings to change one of them.
 func (r *Marketing) UpdateSettings(ctx context.Context, params *MarketingSettings) (*MarketingSettings, error) {
 	return do[MarketingSettings](ctx, r.c, http.MethodPut, "/v1/marketing/settings", nil, params)
 }
