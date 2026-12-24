@@ -1793,8 +1793,11 @@ type Form struct {
 	// DoubleOptIn: people must confirm from an email before they become a contact.
 	DoubleOptIn bool `json:"double_opt_in"`
 	// CheckAddresses: temporary addresses, and domains that cannot receive email, are refused.
-	CheckAddresses bool             `json:"check_addresses"`
-	Confirmation   FormConfirmation `json:"confirmation"`
+	CheckAddresses bool          `json:"check_addresses"`
+	Turnstile      FormTurnstile `json:"turnstile"`
+	// Domain is the domain whose tracking subdomain the form is on; empty for Postilon's address.
+	Domain       string           `json:"domain"`
+	Confirmation FormConfirmation `json:"confirmation"`
 	// URL is the form's page, which also takes its signups.
 	URL string `json:"url"`
 	// Signups counts the people who signed up; with double opt-in, those who confirmed.
@@ -1828,6 +1831,13 @@ type FormConfirmation struct {
 	PendingMessage string  `json:"pending_message,omitempty"`
 }
 
+// FormTurnstile is your own Cloudflare Turnstile widget, as the form's captcha. SecretKey is only sent,
+// never returned.
+type FormTurnstile struct {
+	SiteKey   string `json:"site_key"`
+	SecretKey string `json:"secret_key,omitempty"`
+}
+
 // FormParams is the body of POST /v1/forms, where Name is required, and PATCH /v1/forms/{id}. An
 // update changes only the fields that are set.
 type FormParams struct {
@@ -1845,8 +1855,13 @@ type FormParams struct {
 	// DoubleOptIn defaults to true, which needs Confirmation.From while the form is active.
 	DoubleOptIn *bool `json:"double_opt_in,omitempty"`
 	// CheckAddresses defaults to true.
-	CheckAddresses *bool             `json:"check_addresses,omitempty"`
-	Confirmation   *FormConfirmation `json:"confirmation,omitempty"`
+	CheckAddresses *bool `json:"check_addresses,omitempty"`
+	// Turnstile has both keys of the widget; an empty SiteKey turns the captcha off.
+	Turnstile *FormTurnstile `json:"turnstile,omitempty"`
+	// Domain is a domain of yours with an active tracking subdomain, to show the form there; point to an
+	// empty string for Postilon's address.
+	Domain       *string           `json:"domain,omitempty"`
+	Confirmation *FormConfirmation `json:"confirmation,omitempty"`
 }
 
 // FormSubmission is the latest signup of an address with a form.
