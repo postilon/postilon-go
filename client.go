@@ -15,6 +15,7 @@ package postilon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -28,7 +29,7 @@ import (
 
 const (
 	// Version is the version of this package.
-	Version = "1.24.0"
+	Version = "1.25.0"
 	// DefaultBaseURL is the address of the Postilon API.
 	DefaultBaseURL = "https://api.postilon.com"
 
@@ -328,6 +329,21 @@ func (r *Emails) Cancel(ctx context.Context, emailID string) (*Email, error) {
 	return do[Email](ctx, r.c, http.MethodPost, "/v1/emails/"+pathID(emailID)+"/cancel", nil, nil)
 }
 
+// Resend sends an email again, as a new email with the same content, to the same people or to those in
+// params.To (POST /v1/emails/{id}/resend). It is for email sent through the API or SMTP whose content is
+// still stored, and fails with 409 cannot_resend while the email waits to be sent. params may be nil;
+// set its IdempotencyKey so a retry never sends twice.
+func (r *Emails) Resend(ctx context.Context, emailID string, params *ResendEmailParams) (*SendEmailResponse, error) {
+	if params == nil {
+		params = &ResendEmailParams{}
+	}
+	out := new(SendEmailResponse)
+	if _, err := r.c.request(ctx, http.MethodPost, "/v1/emails/"+pathID(emailID)+"/resend", nil, params, params.IdempotencyKey, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // Check looks for problems in an email without sending it, and opens its links. At most 20 a minute.
 func (r *Emails) Check(ctx context.Context, params *CheckEmailParams) (*EmailCheck, error) {
 	return do[EmailCheck](ctx, r.c, http.MethodPost, "/v1/emails/check", nil, params)
@@ -537,6 +553,33 @@ func (r *Suppressions) List(ctx context.Context, params *ListParams) (*List[Supp
 	return do[List[Suppression]](ctx, r.c, http.MethodGet, "/v1/suppressions", listQuery(params), nil)
 }
 
+// Search returns the suppressed addresses that contain a text. params may be nil.
+func (r *Suppressions) Search(ctx context.Context, text string, params *ListParams) (*List[Suppression], error) {
+	q := listQuery(params)
+	if q == nil {
+		q = url.Values{}
+	}
+	q.Set("q", text)
+	return do[List[Suppression]](ctx, r.c, http.MethodGet, "/v1/suppressions", q, nil)
+}
+
+// Import adds the addresses of a CSV file, all or nothing (POST /v1/suppressions/import). Those already
+// on the list stay as they are, and no suppression.added events are sent.
+func (r *Suppressions) Import(ctx context.Context, params *ImportSuppressionsParams) (*SuppressionImport, error) {
+	out := new(SuppressionImport)
+	fields := map[string]string{"reason": params.Reason, "stream": params.Stream}
+	if err := r.c.importCSV(ctx, "/v1/suppressions/import", cmp.Or(params.Filename, "suppressions.csv"), params.Content, fields, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ExportCSV downloads every suppression as CSV, oldest first, with the columns an import reads
+// (GET /v1/suppressions/export.csv).
+func (r *Suppressions) ExportCSV(ctx context.Context) ([]byte, error) {
+	return r.c.request(ctx, http.MethodGet, "/v1/suppressions/export.csv", nil, nil, "", nil)
+}
+
 // Create suppresses an address.
 func (r *Suppressions) Create(ctx context.Context, params *CreateSuppressionParams) (*Suppression, error) {
 	return do[Suppression](ctx, r.c, http.MethodPost, "/v1/suppressions", nil, params)
@@ -607,6 +650,15 @@ func (r *Webhooks) Delete(ctx context.Context, webhookID string) error {
 	return err
 }
 
+// RotateSecret gives the endpoint a new SigningSecret. The old one signs too for params.KeepOldHours, so
+// you can put the new one in place without refusing a request. params may be nil.
+func (r *Webhooks) RotateSecret(ctx context.Context, webhookID string, params *RotateWebhookSecretParams) (*Webhook, error) {
+	if params == nil {
+		params = &RotateWebhookSecretParams{}
+	}
+	return do[Webhook](ctx, r.c, http.MethodPost, "/v1/webhooks/"+pathID(webhookID)+"/rotate-secret", nil, params)
+}
+
 // Test sends a webhook.test event to the endpoint.
 func (r *Webhooks) Test(ctx context.Context, webhookID string) (*WebhookDelivery, error) {
 	return do[WebhookDelivery](ctx, r.c, http.MethodPost, "/v1/webhooks/"+pathID(webhookID)+"/test", nil, nil)
@@ -632,8 +684,23 @@ func (r *Webhooks) ListDeliveries(ctx context.Context, params *ListWebhookDelive
 		if params.WebhookID != "" {
 			q.Set("webhook_id", params.WebhookID)
 		}
+		if params.Status != "" {
+			q.Set("status", params.Status)
+		}
 	}
 	return do[List[WebhookDelivery]](ctx, r.c, http.MethodGet, "/v1/webhooks/deliveries", q, nil)
+}
+
+// ReplayFailed queues the endpoint's failed deliveries again, the oldest first and at most 10,000 in one
+// call, and returns how many. Test events stay failed.
+func (r *Webhooks) ReplayFailed(ctx context.Context, webhookID string) (int, error) {
+	out, err := do[struct {
+		Queued int `json:"queued"`
+	}](ctx, r.c, http.MethodPost, "/v1/webhooks/"+pathID(webhookID)+"/replay-failed", nil, nil)
+	if err != nil {
+		return 0, err
+	}
+	return out.Queued, nil
 }
 
 // ReplayDelivery sends a delivery again, as a new delivery.
@@ -1030,55 +1097,55 @@ func (r *Contacts) ListConsents(ctx context.Context, contact string, params *Lis
 
 // Import imports contacts from a CSV file with a header row, all or nothing.
 func (r *Contacts) Import(ctx context.Context, params *ImportContactsParams) (*ContactImport, error) {
-	var buf bytes.Buffer
-	form := multipart.NewWriter(&buf)
-	filename := params.Filename
-	if filename == "" {
-		filename = "contacts.csv"
-	}
-	part, err := form.CreateFormFile("file", filename)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := part.Write(params.Content); err != nil {
-		return nil, err
-	}
-	fields := map[string]any{}
+	fields := map[string]string{"on_conflict": params.OnConflict}
+	lists := map[string]any{}
 	if params.ColumnMap != nil {
-		fields["column_map"] = params.ColumnMap
+		lists["column_map"] = params.ColumnMap
 	}
 	if len(params.Segments) > 0 {
-		fields["segments"] = params.Segments
+		lists["segments"] = params.Segments
 	}
 	if len(params.Topics) > 0 {
-		fields["topics"] = params.Topics
+		lists["topics"] = params.Topics
 	}
-	for _, name := range []string{"column_map", "segments", "topics"} {
-		v, ok := fields[name]
-		if !ok {
-			continue
-		}
+	for name, v := range lists {
 		data, err := json.Marshal(v)
 		if err != nil {
 			return nil, err
 		}
-		if err := form.WriteField(name, string(data)); err != nil {
-			return nil, err
-		}
-	}
-	if params.OnConflict != "" {
-		if err := form.WriteField("on_conflict", params.OnConflict); err != nil {
-			return nil, err
-		}
-	}
-	if err := form.Close(); err != nil {
-		return nil, err
+		fields[name] = string(data)
 	}
 	out := new(ContactImport)
-	if _, err := r.c.send(ctx, http.MethodPost, "/v1/contacts/imports", nil, &buf, form.FormDataContentType(), nil, out); err != nil {
+	if err := r.c.importCSV(ctx, "/v1/contacts/imports", cmp.Or(params.Filename, "contacts.csv"), params.Content, fields, out); err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+// importCSV posts a CSV file as multipart/form-data, with the fields that are not empty.
+func (c *Client) importCSV(ctx context.Context, path, filename string, content []byte, fields map[string]string, out any) error {
+	var buf bytes.Buffer
+	form := multipart.NewWriter(&buf)
+	part, err := form.CreateFormFile("file", filename)
+	if err != nil {
+		return err
+	}
+	if _, err := part.Write(content); err != nil {
+		return err
+	}
+	for name, value := range fields {
+		if value == "" {
+			continue
+		}
+		if err := form.WriteField(name, value); err != nil {
+			return err
+		}
+	}
+	if err := form.Close(); err != nil {
+		return err
+	}
+	_, err = c.send(ctx, http.MethodPost, path, nil, &buf, form.FormDataContentType(), nil, out)
+	return err
 }
 
 // ListImports returns recent imports.

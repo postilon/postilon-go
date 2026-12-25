@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -135,7 +136,7 @@ const (
 	batchJSON        = `{"object":"batch_result","count":1,"data":[{"id":"msg_1","to":"b@example.com","status":"queued"}]}`
 	emailJSON        = `{"id":"msg_1","workspace_id":"ws_1","from":"Acme <hello@acme.com>","to":["jane@example.com"],"cc":["cc@example.com"],"bcc":["bcc@example.com"],"reply_to":"support@acme.com","subject":"Receipt","html":"<p>Hi</p>","text":"Hi","attachments":[{"filename":"a.pdf","content_type":"application/pdf","content":"JVBERi0="},{"file_id":"file_1","filename":"logo.png","content_type":"image/png","content_id":"logo"}],"variables":{"name":"Jane"},"headers":{"X-Entity-Ref-ID":"order-123"},"template_id":"tmpl_1","tags":[{"name":"category","value":"receipt"}],"status":"delivered","stream":"receipts","environment":"live","transport":"rest_api","source":"api","credits_used":1,"dkim_signed":true,"events":[{"id":"evt_1","email_id":"msg_1","event_type":"email.delivered","recipient":"jane@example.com","metadata":{"mx":"mx.example.com"},"occurred_at":"2026-10-25T10:00:03Z"}],"scheduled_at":"2026-10-25T09:00:00Z","sent_at":"2026-10-25T10:00:01Z","delivered_at":"2026-10-25T10:00:03Z","created_at":"2026-10-25T08:00:00Z","content_purged_at":"2026-11-24T08:00:00Z","api_key_id":"key_1","open_tracking":false,"click_tracking":true}`
 	domainJSON       = `{"id":"dom_1","workspace_id":"ws_1","domain_name":"acme.com","status":"verified","dkim_selector":"postilon","dkim_public_key":"MIIB","dmarc_record":"v=DMARC1; p=none","return_path_domain":"bounces.acme.com","dns_records":[{"type":"TXT","name":"postilon._domainkey.acme.com","value":"v=DKIM1; k=rsa; p=MIIB","purpose":"dkim","status":"verified","required":true},{"type":"TXT","name":"_dmarc.acme.com","value":"v=DMARC1; p=none","purpose":"dmarc","status":"pending","required":false}],"open_tracking_enabled":true,"click_tracking_enabled":false,"tls":"opportunistic","inbound_domain":"reply.acme.com","dns_provider":"Cloudflare","inbound_record":{"type":"MX","name":"reply.acme.com","value":"inbound-smtp.us-east-1.amazonaws.com","priority":10,"purpose":"inbound","status":"pending","required":false},"verified_at":"2026-10-25T10:00:00Z","created_at":"2026-10-25T09:00:00Z"}`
-	verificationJSON = `{"domain":` + domainJSON + `,"dns_verification":{"dns_lookup_performed":true,"dkim_host":"postilon._domainkey.acme.com","dkim_found_in_dns":true,"return_path_found_in_dns":true,"dmarc_found_in_dns":false,"inbound_mx_found_in_dns":false,"mode":"verified"}}`
+	verificationJSON = `{"domain":` + domainJSON + `,"dns_verification":{"dns_lookup_performed":true,"dkim_host":"postilon._domainkey.acme.com","dkim_found_in_dns":true,"return_path_found_in_dns":true,"dmarc_found_in_dns":false,"inbound_mx_found_in_dns":false,"mode":"verified","problems":[{"record":"dkim","code":"value_cut","message":"The value is cut off."}]}}`
 	templateJSON     = `{"id":"tmpl_1","workspace_id":"ws_1","type":"template","name":"Welcome","alias":"welcome","folder":"Onboarding","subject_template":"Hi {{ name }}","html_template":"<p>Hi {{ name }}</p>","text_template":"Hi {{ name }}","variables":[{"key":"name","type":"string","fallback_value":"there"},{"key":"total","type":"number","fallback_value":19.9},{"key":"code","type":"string","fallback_value":null}],"design":{"blocks":[]},"translations":[{"language":"id","subject_template":"Halo {{ name }}","html_template":"<p>Halo</p>","text_template":"Halo","design":null}],"layout_id":"tmpl_2","status":"published","published_at":"2026-10-26T08:00:00Z","has_unpublished_versions":true,"updated_at":"2026-10-26T09:00:00Z","created_at":"2026-10-25T09:00:00Z"}`
 	fileJSON         = `{"id":"file_1","workspace_id":"ws_1","filename":"a.pdf","content_type":"application/pdf","size_bytes":5,"expires_at":"2026-11-25T09:00:00Z","created_at":"2026-10-25T09:00:00Z"}`
 	suppressionJSON  = `{"id":"sup_1","workspace_id":"ws_1","email_address":"jane@example.com","reason":"complaint","stream":"marketing","source_email_id":"msg_1","created_at":"2026-10-25T09:00:00Z"}`
@@ -237,7 +238,7 @@ func TestSendEmail(t *testing.T) {
 		"Content-Type":    "application/json",
 		"Accept":          "application/json",
 		"Idempotency-Key": "receipt-order-123",
-		"User-Agent":      "postilon-go/1.24.0",
+		"User-Agent":      "postilon-go/1.25.0",
 	} {
 		if got := c.Header.Get(name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
@@ -407,6 +408,10 @@ func TestRoutes(t *testing.T) {
 		{"Emails.Update", func(c *Client) (any, error) {
 			return c.Emails.Update(ctx, "msg_1", &UpdateEmailParams{ScheduledAt: time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)})
 		}, "PATCH", "/v1/emails/msg_1", `{"scheduled_at":"2026-11-02T09:00:00Z"}`, emailJSON},
+		{"Emails.Resend", func(c *Client) (any, error) { return c.Emails.Resend(ctx, "msg_1", nil) }, "POST", "/v1/emails/msg_1/resend", `{}`, `{"id":"msg_2","status":"queued","from":"hi@acme.com","to":["jane@example.com"],"environment":"live","credits_used":1,"scheduled_at":null,"created_at":"2026-12-25T09:00:00Z"}`},
+		{"Emails.Resend to someone else", func(c *Client) (any, error) {
+			return c.Emails.Resend(ctx, "msg_1", &ResendEmailParams{To: []string{"jane@example.com"}})
+		}, "POST", "/v1/emails/msg_1/resend", `{"to":["jane@example.com"]}`, `{"id":"msg_2","status":"queued","from":"hi@acme.com","to":["jane@example.com"],"environment":"live","credits_used":1,"scheduled_at":null,"created_at":"2026-12-25T09:00:00Z"}`},
 		{"Emails.Cancel", func(c *Client) (any, error) { return c.Emails.Cancel(ctx, "msg_1") }, "POST", "/v1/emails/msg_1/cancel", "", emailJSON},
 
 		{"Domains.Create", func(c *Client) (any, error) {
@@ -511,6 +516,10 @@ func TestRoutes(t *testing.T) {
 		{"Suppressions.Create in a stream", func(c *Client) (any, error) {
 			return c.Suppressions.Create(ctx, &CreateSuppressionParams{EmailAddress: "jane@example.com", Reason: "unsubscribe", Stream: "marketing"})
 		}, "POST", "/v1/suppressions", `{"email_address":"jane@example.com","reason":"unsubscribe","stream":"marketing"}`, suppressionJSON},
+		{"Suppressions.Search", func(c *Client) (any, error) {
+			return c.Suppressions.Search(ctx, "@acme.com", &ListParams{Limit: 10})
+		}, "GET", "/v1/suppressions?limit=10&q=%40acme.com", "", listJSON(suppressionJSON)},
+		{"Suppressions.Search from the start", func(c *Client) (any, error) { return c.Suppressions.Search(ctx, "jane", nil) }, "GET", "/v1/suppressions?q=jane", "", listJSON(suppressionJSON)},
 		{"Suppressions.Delete", func(c *Client) (any, error) { return nil, c.Suppressions.Delete(ctx, "sup_1") }, "DELETE", "/v1/suppressions/sup_1", "", deletedJSON},
 
 		{"Streams.List", func(c *Client) (any, error) { return c.Streams.List(ctx) }, "GET", "/v1/streams", "", streamsJSON},
@@ -546,6 +555,17 @@ func TestRoutes(t *testing.T) {
 		{"Webhooks.ListDeliveries", func(c *Client) (any, error) {
 			return c.Webhooks.ListDeliveries(ctx, &ListWebhookDeliveriesParams{WebhookID: "wh_1"})
 		}, "GET", "/v1/webhooks/deliveries?webhook_id=wh_1", "", listJSON(deliveryJSON)},
+		{"Webhooks.ListDeliveries by status", func(c *Client) (any, error) {
+			return c.Webhooks.ListDeliveries(ctx, &ListWebhookDeliveriesParams{WebhookID: "wh_1", Status: "failed"})
+		}, "GET", "/v1/webhooks/deliveries?status=failed&webhook_id=wh_1", "", listJSON(deliveryJSON)},
+		{"Webhooks.ReplayFailed", func(c *Client) (any, error) {
+			queued, err := c.Webhooks.ReplayFailed(ctx, "wh_1")
+			return map[string]int{"queued": queued}, err
+		}, "POST", "/v1/webhooks/wh_1/replay-failed", "", `{"queued":3}`},
+		{"Webhooks.RotateSecret", func(c *Client) (any, error) { return c.Webhooks.RotateSecret(ctx, "wh_1", nil) }, "POST", "/v1/webhooks/wh_1/rotate-secret", `{}`, webhookJSON},
+		{"Webhooks.RotateSecret at once", func(c *Client) (any, error) {
+			return c.Webhooks.RotateSecret(ctx, "wh_1", &RotateWebhookSecretParams{KeepOldHours: Int(0)})
+		}, "POST", "/v1/webhooks/wh_1/rotate-secret", `{"keep_old_hours":0}`, webhookJSON},
 		{"Webhooks.ReplayDelivery", func(c *Client) (any, error) { return c.Webhooks.ReplayDelivery(ctx, "whd_1") }, "POST", "/v1/webhooks/deliveries/whd_1/replay", "", deliveryJSON},
 
 		{"Inbound.List", func(c *Client) (any, error) { return c.Inbound.List(ctx, &ListInboundParams{Q: "order", Limit: 10}) }, "GET", "/v1/inbound?limit=10&q=order", "", listJSON(inboundJSON)},
@@ -848,7 +868,7 @@ func TestRoutes(t *testing.T) {
 			if c.Method != r.method || c.RequestURI != r.uri {
 				t.Errorf("request = %s %s, want %s %s", c.Method, c.RequestURI, r.method, r.uri)
 			}
-			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.24.0" {
+			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.25.0" {
 				t.Errorf("headers = %v", c.Header)
 			}
 			if _, ok := c.Header["Idempotency-Key"]; ok {
@@ -1264,6 +1284,10 @@ func TestIdempotencyKeys(t *testing.T) {
 		uri      string
 		response string
 	}{
+		{"Emails.Resend", func(c *Client) error {
+			_, err := c.Emails.Resend(ctx, "msg_1", &ResendEmailParams{IdempotencyKey: "signup-usr_123"})
+			return err
+		}, "/v1/emails/msg_1/resend", `{"id":"msg_2"}`},
 		{"Events.Send", func(c *Client) error {
 			_, err := c.Events.Send(ctx, &SendEventParams{Event: "user.created", Email: "jane@example.com", IdempotencyKey: "signup-usr_123"})
 			return err
@@ -1300,6 +1324,28 @@ func TestIdempotencyKeys(t *testing.T) {
 				t.Errorf("the key is in the body: %s", c.Body)
 			}
 		})
+	}
+}
+
+func TestSuppressionsAsCSV(t *testing.T) {
+	api := newFakeAPI(t)
+	api.answer(200, `{"rows":3,"added":2,"existing":1,"invalid":0}`)
+	got, err := api.client().Suppressions.Import(context.Background(), &ImportSuppressionsParams{Content: []byte("email\njane@example.com\n"), Reason: "hard_bounce"})
+	if err != nil || *got != (SuppressionImport{Rows: 3, Added: 2, Existing: 1}) {
+		t.Fatalf("import = %+v, %v", got, err)
+	}
+	c := api.only(t)
+	body := string(c.Body)
+	if c.Method != "POST" || c.RequestURI != "/v1/suppressions/import" || !strings.Contains(body, `name="file"; filename="suppressions.csv"`) ||
+		!strings.Contains(body, "name=\"reason\"\r\n\r\nhard_bounce\r\n") || strings.Contains(body, `name="stream"`) {
+		t.Errorf("request = %s %s %s", c.Method, c.RequestURI, body)
+	}
+
+	api = newFakeAPI(t)
+	api.answer(200, "email,reason,stream,created_at\n")
+	csv, err := api.client().Suppressions.ExportCSV(context.Background())
+	if err != nil || string(csv) != "email,reason,stream,created_at\n" || api.only(t).RequestURI != "/v1/suppressions/export.csv" {
+		t.Errorf("export = %q, %v", csv, err)
 	}
 }
 

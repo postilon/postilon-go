@@ -14,6 +14,9 @@ func Bool(v bool) *bool { return &v }
 // String returns a pointer to v, for optional fields such as UpdateDomainParams.InboundDomain.
 func String(v string) *string { return &v }
 
+// Int returns a pointer to v, for optional fields.
+func Int(v int) *int { return &v }
+
 // ListParams pages through a list, newest first. Limit defaults to 100 (at most 1000).
 type ListParams struct {
 	Limit  int
@@ -301,6 +304,14 @@ type BatchResult struct {
 	ID     string `json:"id"`
 	To     string `json:"to"`
 	Status string `json:"status"`
+}
+
+// ResendEmailParams is the body of POST /v1/emails/{id}/resend.
+type ResendEmailParams struct {
+	// To sends it to these addresses instead of the people it went to, without a cc or bcc.
+	To []string `json:"to,omitempty"`
+	// IdempotencyKey is sent as the Idempotency-Key header.
+	IdempotencyKey string `json:"-"`
 }
 
 // UpdateEmailParams is the body of PATCH /v1/emails/{id}, which reschedules a scheduled email.
@@ -684,6 +695,21 @@ type DNSVerification struct {
 	InboundMXFoundInDNS *bool `json:"inbound_mx_found_in_dns,omitempty"`
 	// Mode is verified or pending_dns_propagation.
 	Mode string `json:"mode"`
+	// Problems are, while the domain is not verified, the mistakes seen in records that DNS has. A
+	// record that DNS does not have at all is not listed.
+	Problems []DNSProblem `json:"problems,omitempty"`
+}
+
+// DNSProblem is a mistake in a DNS record.
+type DNSProblem struct {
+	// Record is dkim, return_path or dmarc.
+	Record string `json:"record"`
+	// Code is name_doubled (the domain is in the name twice), wrong_name (the subdomain is missing from
+	// the name), wrong_value, value_cut, value_quoted (quote marks in the value) or not_a_cname (an A
+	// record, or a proxy).
+	Code string `json:"code"`
+	// Message is what is wrong and how to correct it.
+	Message string `json:"message"`
 }
 
 // TrackingDomain is a domain's custom tracking subdomain, such as links.acme.com. Hostname is
@@ -890,6 +916,30 @@ type Suppression struct {
 	Stream        string    `json:"stream,omitempty"`
 	SourceEmailID string    `json:"source_email_id,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
+}
+
+// ImportSuppressionsParams is a CSV file of addresses for POST /v1/suppressions/import.
+type ImportSuppressionsParams struct {
+	// Filename defaults to suppressions.csv.
+	Filename string
+	// Content is the CSV file, up to 20 MB. Of its columns, email is needed, and reason and stream are
+	// read; a file with only addresses, one on each line, needs no header row.
+	Content []byte
+	// Reason is for rows without a reason Postilon knows; it defaults to manual.
+	Reason string
+	// Stream is for rows without a stream; empty means every stream.
+	Stream string
+}
+
+// SuppressionImport is the result of a CSV import of suppressions.
+type SuppressionImport struct {
+	// Rows in the file, without the header.
+	Rows  int `json:"rows"`
+	Added int `json:"added"`
+	// Existing rows were already on the list, or are repeated in the file.
+	Existing int `json:"existing"`
+	// Invalid rows have no valid address.
+	Invalid int `json:"invalid"`
 }
 
 // CreateSuppressionParams is the body of POST /v1/suppressions.
@@ -1103,6 +1153,9 @@ type Webhook struct {
 	// HeaderNames are the names of the headers you add to its requests, sorted. Their values are not
 	// shown again.
 	HeaderNames []string `json:"header_names"`
+	// OldSecretExpiresAt is until when requests are signed with the old secret too, after RotateSecret;
+	// nil otherwise.
+	OldSecretExpiresAt *time.Time `json:"old_secret_expires_at,omitempty"`
 	// FailingSince is when the endpoint's current run of failed deliveries began; nil after a
 	// 2xx. Postilon turns it off after three days.
 	FailingSince *time.Time `json:"failing_since,omitempty"`
@@ -1140,6 +1193,12 @@ type UpdateWebhookParams struct {
 	Headers map[string]*string `json:"headers,omitempty"`
 }
 
+// RotateWebhookSecretParams is the body of POST /v1/webhooks/{id}/rotate-secret.
+type RotateWebhookSecretParams struct {
+	// KeepOldHours is how long the old secret signs too, from 0 to 24; nil means 24.
+	KeepOldHours *int `json:"keep_old_hours,omitempty"`
+}
+
 // WebhookDelivery is one attempt to deliver an event, retried until it succeeds or fails.
 type WebhookDelivery struct {
 	ID          string `json:"id"`
@@ -1165,6 +1224,8 @@ type ListWebhookDeliveriesParams struct {
 	Offset int
 	// WebhookID keeps the deliveries of one endpoint.
 	WebhookID string
+	// Status keeps the deliveries that are pending, delivered or failed.
+	Status string
 }
 
 // WebhookEvent is the JSON body Postilon posts to a webhook endpoint; one with Batch gets an
