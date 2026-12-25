@@ -135,12 +135,12 @@ const (
 	sendResponseJSON = `{"id":"msg_1","status":"queued","from":"Acme <hello@acme.com>","to":["jane@example.com"],"environment":"test","credits_used":0,"scheduled_at":null,"created_at":"2026-10-25T10:00:00Z"}`
 	batchJSON        = `{"object":"batch_result","count":1,"data":[{"id":"msg_1","to":"b@example.com","status":"queued"}]}`
 	emailJSON        = `{"id":"msg_1","workspace_id":"ws_1","from":"Acme <hello@acme.com>","to":["jane@example.com"],"cc":["cc@example.com"],"bcc":["bcc@example.com"],"reply_to":"support@acme.com","subject":"Receipt","html":"<p>Hi</p>","text":"Hi","attachments":[{"filename":"a.pdf","content_type":"application/pdf","content":"JVBERi0="},{"file_id":"file_1","filename":"logo.png","content_type":"image/png","content_id":"logo"}],"variables":{"name":"Jane"},"headers":{"X-Entity-Ref-ID":"order-123"},"template_id":"tmpl_1","tags":[{"name":"category","value":"receipt"}],"status":"delivered","stream":"receipts","environment":"live","transport":"rest_api","source":"api","credits_used":1,"dkim_signed":true,"events":[{"id":"evt_1","email_id":"msg_1","event_type":"email.delivered","recipient":"jane@example.com","metadata":{"mx":"mx.example.com"},"occurred_at":"2026-10-25T10:00:03Z"}],"scheduled_at":"2026-10-25T09:00:00Z","sent_at":"2026-10-25T10:00:01Z","delivered_at":"2026-10-25T10:00:03Z","created_at":"2026-10-25T08:00:00Z","content_purged_at":"2026-11-24T08:00:00Z","api_key_id":"key_1","open_tracking":false,"click_tracking":true}`
-	domainJSON       = `{"id":"dom_1","workspace_id":"ws_1","domain_name":"acme.com","status":"verified","dkim_selector":"postilon","dkim_public_key":"MIIB","dmarc_record":"v=DMARC1; p=none","return_path_domain":"bounces.acme.com","dns_records":[{"type":"TXT","name":"postilon._domainkey.acme.com","value":"v=DKIM1; k=rsa; p=MIIB","purpose":"dkim","status":"verified","required":true},{"type":"TXT","name":"_dmarc.acme.com","value":"v=DMARC1; p=none","purpose":"dmarc","status":"pending","required":false}],"open_tracking_enabled":true,"click_tracking_enabled":false,"tls":"opportunistic","inbound_domain":"reply.acme.com","dns_provider":"Cloudflare","inbound_record":{"type":"MX","name":"reply.acme.com","value":"inbound-smtp.us-east-1.amazonaws.com","priority":10,"purpose":"inbound","status":"pending","required":false},"verified_at":"2026-10-25T10:00:00Z","created_at":"2026-10-25T09:00:00Z"}`
+	domainJSON       = `{"id":"dom_1","workspace_id":"ws_1","domain_name":"acme.com","status":"verified","dkim_selector":"postilon","dkim_public_key":"MIIB","dmarc_record":"v=DMARC1; p=none","return_path_domain":"bounces.acme.com","dns_records":[{"type":"TXT","name":"postilon._domainkey.acme.com","value":"v=DKIM1; k=rsa; p=MIIB","purpose":"dkim","status":"verified","required":true},{"type":"TXT","name":"_dmarc.acme.com","value":"v=DMARC1; p=none","purpose":"dmarc","status":"pending","required":false}],"open_tracking_enabled":true,"click_tracking_enabled":false,"tls":"opportunistic","inbound_domain":"reply.acme.com","dns_provider":"Cloudflare","inbound_record":{"type":"MX","name":"reply.acme.com","value":"inbound-smtp.us-east-1.amazonaws.com","priority":10,"purpose":"inbound","status":"pending","required":false},"dkim_missing_since":"2026-12-20T09:00:00Z","verified_at":"2026-10-25T10:00:00Z","created_at":"2026-10-25T09:00:00Z"}`
 	verificationJSON = `{"domain":` + domainJSON + `,"dns_verification":{"dns_lookup_performed":true,"dkim_host":"postilon._domainkey.acme.com","dkim_found_in_dns":true,"return_path_found_in_dns":true,"dmarc_found_in_dns":false,"inbound_mx_found_in_dns":false,"mode":"verified","problems":[{"record":"dkim","code":"value_cut","message":"The value is cut off."}]}}`
 	templateJSON     = `{"id":"tmpl_1","workspace_id":"ws_1","type":"template","name":"Welcome","alias":"welcome","folder":"Onboarding","subject_template":"Hi {{ name }}","html_template":"<p>Hi {{ name }}</p>","text_template":"Hi {{ name }}","variables":[{"key":"name","type":"string","fallback_value":"there"},{"key":"total","type":"number","fallback_value":19.9},{"key":"code","type":"string","fallback_value":null}],"design":{"blocks":[]},"translations":[{"language":"id","subject_template":"Halo {{ name }}","html_template":"<p>Halo</p>","text_template":"Halo","design":null}],"layout_id":"tmpl_2","status":"published","published_at":"2026-10-26T08:00:00Z","has_unpublished_versions":true,"updated_at":"2026-10-26T09:00:00Z","created_at":"2026-10-25T09:00:00Z"}`
 	fileJSON         = `{"id":"file_1","workspace_id":"ws_1","filename":"a.pdf","content_type":"application/pdf","size_bytes":5,"expires_at":"2026-11-25T09:00:00Z","created_at":"2026-10-25T09:00:00Z"}`
 	suppressionJSON  = `{"id":"sup_1","workspace_id":"ws_1","email_address":"jane@example.com","reason":"complaint","stream":"marketing","source_email_id":"msg_1","created_at":"2026-10-25T09:00:00Z"}`
-	webhookJSON      = `{"id":"wh_1","workspace_id":"ws_1","url":"https://acme.com/hook","description":"Bounces","signing_secret":"whsec_abc","subscribed_events":["email.bounced"],"is_active":false,"batch":true,"header_names":["DD-API-KEY"],"failing_since":"2026-12-18T03:02:30Z","disabled_reason":"Every delivery since December 18, 2026 03:02 UTC failed (the last: endpoint answered HTTP 429), so Postilon turned this endpoint off.","created_at":"2026-10-25T09:00:00Z"}`
+	webhookJSON      = `{"id":"wh_1","workspace_id":"ws_1","url":"https://acme.com/hook","description":"Bounces","signing_secret":"whsec_abc","subscribed_events":["email.bounced"],"is_active":false,"batch":true,"header_names":["DD-API-KEY"],"streams":["receipts"],"failing_since":"2026-12-18T03:02:30Z","disabled_reason":"Every delivery since December 18, 2026 03:02 UTC failed (the last: endpoint answered HTTP 429), so Postilon turned this endpoint off.","created_at":"2026-10-25T09:00:00Z"}`
 	deliveryJSON     = `{"id":"whd_1","webhook_id":"wh_1","workspace_id":"ws_1","url":"https://acme.com/hook","event_type":"webhook.test","payload":"{\"type\":\"webhook.test\"}","signature":"t=1761386403,v1=00","response_status":500,"attempt_count":2,"status":"pending","next_attempt_at":"2026-10-25T09:02:00Z","last_error":"HTTP 500","created_at":"2026-10-25T09:00:00Z"}`
 	inboundJSON      = `{"id":"inb_1","workspace_id":"ws_1","domain_id":"dom_1","envelope_from":"jane@example.com","recipient":"support@reply.acme.com","remote_ip":"203.0.113.5","from":"Jane <jane@example.com>","to":["support@reply.acme.com"],"cc":["team@reply.acme.com"],"reply_to":"jane@example.com","subject":"Re: Receipt","message_id":"<a@example.com>","in_reply_to":"<msg_1@acme.com>","references":"<msg_1@acme.com>","text":"Thanks","html":"<p>Thanks</p>","headers":{"Subject":["Re: Receipt"]},"attachments":[{"filename":"logo.png","content_type":"image/png","size":48213,"content_id":"logo"}],"size_bytes":51234,"spf":"pass","dkim":"pass","dmarc":"fail","spam":true,"credits_used":1,"content_purged_at":"2026-11-26T09:00:00Z","created_at":"2026-10-27T09:00:00Z"}`
 	streamJSON       = `{"name":"receipts","description":"Order receipts","default":false,"created_at":"2026-11-05T09:00:00Z"}`
@@ -172,7 +172,7 @@ const (
 	membershipJSON      = `{"contact":"jane@example.com","segment_id":"seg_1","member":true}`
 	usageJSON           = `{"contacts":120,"contacts_limit":1000,"segments":2,"segments_limit":3,"unsubscribed":4,"properties":1,"topics":2,"emails_this_month":300,"emails_limit":10000,"automation_runs_this_month":7,"card_saved":true,"plan":"free","available":true}`
 	settingsJSON        = `{"postal_address":"Acme Inc., Jl. Sudirman 1, Jakarta","contact_limit":{"emails":3,"days":7}}`
-	broadcastJSON       = `{"id":"bc_1","name":"December news","from":"Acme <news@acme.com>","reply_to":"hello@acme.com","subject":"What is new","preview_text":"Three things","segment_id":"seg_1","topic_id":"top_1","html":"<a href=\"{{ unsubscribe_url }}\">Unsubscribe</a>","text":"","design":{"blocks":[]},"status":"draft","status_reason":"card_required","ab_test":{"subject":"Or this?","preview_text":"","html":"<p>B</p>","text":"","design":null,"more_versions":[{"from":"Ann <ann@acme.com>"}],"sample_percent":40,"metric":"clicked","wait_hours":2,"winner_at":"2026-12-24T04:00:00Z","winner":"b","stats":{"a":{"recipients":8,"delivered":8,"opened":4,"machine_opened":1,"clicked":1,"bounced":0,"complained":0,"unsubscribed":0,"failed":0,"canceled":0,"limited":0},"b":{"recipients":8,"delivered":7,"opened":5,"machine_opened":1,"clicked":3,"bounced":1,"complained":0,"unsubscribed":0,"failed":0,"canceled":0,"limited":0}},"result":{"leader":"b","confidence":61.5,"significant":false}},"translations":[{"language":"id","subject":"Kabar Desember"}],"best_time":true,"scheduled_at":"2026-12-24T02:00:00Z","sent_at":null,"recipients":40,"created_at":"2026-12-01T09:00:00Z","updated_at":"2026-12-02T09:00:00Z","stats":{"recipients":40,"delivered":38,"opened":20,"machine_opened":1,"clicked":5,"bounced":1,"complained":0,"unsubscribed":1,"failed":1,"canceled":0,"limited":0}}`
+	broadcastJSON       = `{"id":"bc_1","name":"December news","from":"Acme <news@acme.com>","reply_to":"hello@acme.com","subject":"What is new","preview_text":"Three things","segment_id":"seg_1","topic_id":"top_1","html":"<a href=\"{{ unsubscribe_url }}\">Unsubscribe</a>","text":"","design":{"blocks":[]},"status":"draft","status_reason":"card_required","ab_test":{"subject":"Or this?","preview_text":"","html":"<p>B</p>","text":"","design":null,"more_versions":[{"from":"Ann <ann@acme.com>"}],"sample_percent":40,"metric":"clicked","wait_hours":2,"winner_at":"2026-12-24T04:00:00Z","winner":"b","stats":{"a":{"recipients":8,"delivered":8,"opened":4,"machine_opened":1,"clicked":1,"bounced":0,"complained":0,"unsubscribed":0,"failed":0,"canceled":0,"limited":0},"b":{"recipients":8,"delivered":7,"opened":5,"machine_opened":1,"clicked":3,"bounced":1,"complained":0,"unsubscribed":0,"failed":0,"canceled":0,"limited":0}},"result":{"leader":"b","confidence":61.5,"significant":false}},"translations":[{"language":"id","subject":"Kabar Desember"}],"best_time":true,"scheduled_at":"2026-12-24T02:00:00Z","sent_at":null,"recipients":40,"created_at":"2026-12-01T09:00:00Z","updated_at":"2026-12-02T09:00:00Z","approval":{"status":"approved","requested_by":"ann@acme.com","requested_at":"2026-12-02T10:00:00Z","approved_by":"bob@acme.com","approved_at":"2026-12-02T11:00:00Z"},"stats":{"recipients":40,"delivered":38,"opened":20,"machine_opened":1,"clicked":5,"bounced":1,"complained":0,"unsubscribed":1,"failed":1,"canceled":0,"limited":0}}`
 	recipientJSON       = `{"email_id":"msg_3","to":"jane@example.com","status":"delivered","sent_at":"2026-12-24T02:00:05Z"}`
 	cancelJSON          = `{"broadcast":` + broadcastJSON + `,"canceled_emails":3}`
 	broadcastTestJSON   = `{"sent":2,"email_ids":["msg_4","msg_5"]}`
@@ -238,7 +238,7 @@ func TestSendEmail(t *testing.T) {
 		"Content-Type":    "application/json",
 		"Accept":          "application/json",
 		"Idempotency-Key": "receipt-order-123",
-		"User-Agent":      "postilon-go/1.25.0",
+		"User-Agent":      "postilon-go/1.26.0",
 	} {
 		if got := c.Header.Get(name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
@@ -868,7 +868,7 @@ func TestRoutes(t *testing.T) {
 			if c.Method != r.method || c.RequestURI != r.uri {
 				t.Errorf("request = %s %s, want %s %s", c.Method, c.RequestURI, r.method, r.uri)
 			}
-			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.25.0" {
+			if c.Header.Get("Authorization") != "Bearer "+testKey || c.Header.Get("User-Agent") != "postilon-go/1.26.0" {
 				t.Errorf("headers = %v", c.Header)
 			}
 			if _, ok := c.Header["Idempotency-Key"]; ok {
@@ -1114,11 +1114,36 @@ func TestExportEmailsCSV(t *testing.T) {
 func TestExportFilteredEmailsCSV(t *testing.T) {
 	api := newFakeAPI(t)
 	api.setRespond(func(call) (int, http.Header, string) { return 200, nil, "id\n" })
-	if _, err := api.client().Emails.ExportCSV(context.Background(), &ListEmailsParams{Limit: 5, Status: "bounced", Days: 30, Tag: "category:receipt", TemplateID: "tmpl_1"}); err != nil {
+	if _, err := api.client().Emails.ExportCSV(context.Background(), &ListEmailsParams{Limit: 5, Status: "bounced", Days: 30, Tag: "category:receipt", TemplateID: "tmpl_1", Recipient: "jane@example.com"}); err != nil {
 		t.Fatal(err)
 	}
-	if c := api.only(t); c.RequestURI != "/v1/emails/export.csv?days=30&status=bounced&tag=category%3Areceipt&template_id=tmpl_1" {
+	if c := api.only(t); c.RequestURI != "/v1/emails/export.csv?days=30&recipient=jane%40example.com&status=bounced&tag=category%3Areceipt&template_id=tmpl_1" {
 		t.Errorf("request = %s", c.RequestURI)
+	}
+}
+
+func TestExportBroadcastRecipientsCSV(t *testing.T) {
+	api := newFakeAPI(t)
+	csv := "email,status\njane@example.com,delivered\n"
+	api.setRespond(func(call) (int, http.Header, string) { return 200, http.Header{"Content-Type": {"text/csv"}}, csv })
+	got, err := api.client().Broadcasts.ExportRecipientsCSV(context.Background(), "bc_1")
+	if err != nil || string(got) != csv {
+		t.Fatalf("CSV = %q, %v", got, err)
+	}
+	if c := api.only(t); c.Method != "GET" || c.RequestURI != "/v1/broadcasts/bc_1/recipients/export.csv" {
+		t.Errorf("request = %s %s", c.Method, c.RequestURI)
+	}
+}
+
+func TestWebhookStreams(t *testing.T) {
+	api := newFakeAPI(t)
+	api.answer(200, `{"id":"wh_1","streams":["receipts"]}`)
+	w, err := api.client().Webhooks.Update(context.Background(), "wh_1", &UpdateWebhookParams{Streams: &[]string{}})
+	if err != nil || len(w.Streams) != 1 {
+		t.Fatalf("webhook = %+v, %v", w, err)
+	}
+	if c := api.only(t); string(c.Body) != `{"streams":[]}` {
+		t.Errorf("body = %s", c.Body)
 	}
 }
 

@@ -29,7 +29,7 @@ import (
 
 const (
 	// Version is the version of this package.
-	Version = "1.25.0"
+	Version = "1.26.0"
 	// DefaultBaseURL is the address of the Postilon API.
 	DefaultBaseURL = "https://api.postilon.com"
 
@@ -312,6 +312,9 @@ func emailQuery(params *ListEmailsParams) url.Values {
 	}
 	if params.TemplateID != "" {
 		q.Set("template_id", params.TemplateID)
+	}
+	if params.Recipient != "" {
+		q.Set("recipient", params.Recipient)
 	}
 	return q
 }
@@ -1373,6 +1376,12 @@ func (r *Broadcasts) ListRecipients(ctx context.Context, broadcastID string, par
 		}
 	}
 	return do[List[BroadcastRecipient]](ctx, r.c, http.MethodGet, broadcastPath(broadcastID)+"/recipients", q, nil)
+}
+
+// ExportRecipientsCSV downloads every email of the broadcast as CSV, with when it was delivered, first
+// opened and first clicked (GET /v1/broadcasts/{id}/recipients/export.csv), for encoding/csv.
+func (r *Broadcasts) ExportRecipientsCSV(ctx context.Context, broadcastID string) ([]byte, error) {
+	return r.c.request(ctx, http.MethodGet, broadcastPath(broadcastID)+"/recipients/export.csv", nil, nil, "", nil)
 }
 
 // Automations sends marketing email when something happens to a contact

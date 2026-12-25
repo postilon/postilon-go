@@ -52,7 +52,7 @@ Every method takes a `context.Context` first and returns the decoded response. `
 | `client.Segments` | `Create`, `List`, `Get`, `Update`, `Delete`, `ListContacts` |
 | `client.Topics` | `Create`, `List`, `Get`, `Update`, `Delete` |
 | `client.Forms` | `Create`, `List`, `Get`, `Update`, `Delete`, `ListSubmissions` ([signup forms](https://postilon.com/docs/forms)) |
-| `client.Broadcasts` | `Create`, `List`, `Get`, `Update`, `Delete`, `Send` (now or scheduled), `Cancel`, `Duplicate`, `Test`, `ListRecipients` |
+| `client.Broadcasts` | `Create`, `List`, `Get`, `Update`, `Delete`, `Send` (now or scheduled), `Cancel`, `Duplicate`, `Test`, `ListRecipients`, `ExportRecipientsCSV` (every email of it, as CSV) |
 | `client.Automations` | `Create`, `List`, `Get`, `Update`, `Delete`, `Activate`, `Pause`, `TestStep`, `ListRuns`, `GetRun`, `CancelRun`, `RetryRun` |
 | `client.Events` | `Send`, `Create`, `List`, `Get`, `Update` (the schema), `Delete` |
 | `client.Marketing` | `Usage`, `GetSettings`, `UpdateSettings` (the postal address broadcasts show, and the [limit per contact](https://postilon.com/docs/broadcasts#limit-per-contact)) |

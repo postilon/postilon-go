@@ -369,6 +369,8 @@ type ListEmailsParams struct {
 	Tag string
 	// TemplateID keeps emails sent with this template.
 	TemplateID string
+	// Recipient keeps emails to this address: the first one in To, with or without a name.
+	Recipient string
 }
 
 // CheckEmailParams is an email or template to check; placeholders may stay in.
@@ -590,9 +592,12 @@ type Domain struct {
 	// VerifiedElsewhere: another workspace has this domain verified. It moves here once this
 	// workspace's records replace theirs in DNS and Domains.Verify finds them. Set on a single domain
 	// that is not verified yet.
-	VerifiedElsewhere bool       `json:"verified_elsewhere,omitempty"`
-	VerifiedAt        *time.Time `json:"verified_at,omitempty"`
-	CreatedAt         time.Time  `json:"created_at"`
+	VerifiedElsewhere bool `json:"verified_elsewhere,omitempty"`
+	// DKIMMissingSince is since when DNS has not had the DKIM record of this verified domain; nil while
+	// the record is there.
+	DKIMMissingSince *time.Time `json:"dkim_missing_since,omitempty"`
+	VerifiedAt       *time.Time `json:"verified_at,omitempty"`
+	CreatedAt        time.Time  `json:"created_at"`
 }
 
 // CreateDomainParams is the body of POST /v1/domains.
@@ -1153,6 +1158,8 @@ type Webhook struct {
 	// HeaderNames are the names of the headers you add to its requests, sorted. Their values are not
 	// shown again.
 	HeaderNames []string `json:"header_names"`
+	// Streams are the streams whose email events it gets; empty for every stream.
+	Streams []string `json:"streams"`
 	// OldSecretExpiresAt is until when requests are signed with the old secret too, after RotateSecret;
 	// nil otherwise.
 	OldSecretExpiresAt *time.Time `json:"old_secret_expires_at,omitempty"`
@@ -1179,6 +1186,9 @@ type CreateWebhookParams struct {
 	// Headers are up to 10 headers for every request to the endpoint, such as DD-API-KEY. They are
 	// kept encrypted.
 	Headers map[string]string `json:"headers,omitempty"`
+	// Streams gets the events of email in these streams only; empty is every stream. Events about
+	// anything else are not affected.
+	Streams []string `json:"streams,omitempty"`
 }
 
 // UpdateWebhookParams changes a webhook. Nil and empty fields are left as they are.
@@ -1191,6 +1201,8 @@ type UpdateWebhookParams struct {
 	// Headers are added or replaced by name; nil removes one, and the others stay. A URL with another
 	// host needs every value again.
 	Headers map[string]*string `json:"headers,omitempty"`
+	// Streams replaces the streams it gets email events of; a pointer to an empty list is every stream.
+	Streams *[]string `json:"streams,omitempty"`
 }
 
 // RotateWebhookSecretParams is the body of POST /v1/webhooks/{id}/rotate-secret.
@@ -1861,14 +1873,17 @@ type SegmentConditions struct {
 	Type string `json:"type"`
 	// Field is contact.email, contact.first_name, contact.last_name, contact.unsubscribed,
 	// contact.created_at, contact.last_opened_at, contact.last_clicked_at, contact.properties.<key>,
-	// topic.<topic_id> (true when the contact receives it) or segment.<segment_id> (true when the
-	// contact is in that segment, one filled by hand).
+	// topic.<topic_id> (true when the contact receives it), segment.<segment_id> (true when the
+	// contact is in that segment, one filled by hand) or broadcast.<broadcast_id>.
 	Field string `json:"field,omitempty"`
 	// Operator is eq, neq, gt, gte, lt, lte, contains, starts_with, ends_with, exists or is_empty, or
 	// for contact.created_at within_days or older_than_days, or for contact.last_opened_at and
-	// contact.last_clicked_at within_days, not_within_days (never counts too), exists or is_empty.
+	// contact.last_clicked_at within_days, not_within_days (never counts too), exists or is_empty, or
+	// for a broadcast received, opened, not_opened, clicked or not_clicked; the two with not are
+	// contacts who did receive it.
 	Operator string `json:"operator,omitempty"`
-	// Value has the field's type; it is a number of days for the fields about time.
+	// Value has the field's type; it is a number of days for the fields about time. A broadcast's
+	// operators take none.
 	Value any                 `json:"value,omitempty"`
 	Rules []SegmentConditions `json:"rules,omitempty"`
 }
@@ -2140,6 +2155,20 @@ type Broadcast struct {
 	CreatedAt   time.Time       `json:"created_at"`
 	UpdatedAt   time.Time       `json:"updated_at"`
 	Stats       *BroadcastStats `json:"stats,omitempty"`
+	// Approval is nil unless the workspace requires approval of broadcasts, or the broadcast got it.
+	Approval *BroadcastApproval `json:"approval"`
+}
+
+// BroadcastApproval is whether another Owner or Admin approved the broadcast in the dashboard; a change
+// of it starts over.
+type BroadcastApproval struct {
+	// Status is needed, requested or approved; the broadcast can be sent once it is approved.
+	Status string `json:"status"`
+	// RequestedBy and ApprovedBy are email addresses, empty until then.
+	RequestedBy string     `json:"requested_by"`
+	RequestedAt *time.Time `json:"requested_at"`
+	ApprovedBy  string     `json:"approved_by"`
+	ApprovedAt  *time.Time `json:"approved_at"`
 }
 
 // BroadcastStats counts a sent broadcast's emails by outcome.
